@@ -1,6 +1,40 @@
 #!/bin/sh
 set -eu
 
+add_path() {
+    profile=$1
+    marker='# lazymcli installer: add local bin to PATH'
+    [ ! -f "$profile" ] || ! grep -Fxq -- "$marker" "$profile" || return 0
+    printf '\n%s\n%s\n' "$marker" "$2" >> "$profile"
+}
+
+configure_path() {
+    shell=${SHELL:-}
+    path_setup='case ":$PATH:" in
+    *:"$HOME/.local/bin":*) ;;
+    *) export PATH="$HOME/.local/bin${PATH:+:$PATH}" ;;
+esac'
+    case ${shell##*/} in
+        bash)
+            add_path "$HOME/.bashrc" "$path_setup" || return 1
+            for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                if [ -r "$profile" ]; then
+                    add_path "$profile" "$path_setup"
+                    return
+                fi
+            done
+            add_path "$HOME/.profile" "$path_setup"
+            ;;
+        zsh) add_path "${ZDOTDIR:-$HOME}/.zshrc" "$path_setup" ;;
+        fish)
+            conf="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d"
+            mkdir -p "$conf" && add_path "$conf/lazymcli-path.fish" 'fish_add_path --path "$HOME/.local/bin"'
+            ;;
+        sh|dash|ksh|ash|'') add_path "$HOME/.profile" "$path_setup" ;;
+        *) return 1 ;;
+    esac
+}
+
 main() {
     if [ "$(uname -s)" != Linux ]; then
         echo 'lazymcli release binaries require Linux.' >&2
@@ -43,7 +77,13 @@ main() {
     printf 'Installed lazymcli v%s to %s\n' "$version" "$bin/lazymcli"
     case :$PATH: in
         *:"$bin":*) ;;
-        *) printf 'Add %s to PATH to run lazymcli by name.\n' "$bin" ;;
+        *)
+            if configure_path; then
+                printf 'Added %s to PATH for new shells. Open a new terminal to run lazymcli by name.\n' "$bin"
+            else
+                printf 'Could not configure PATH automatically. Run %s/lazymcli directly.\n' "$bin"
+            fi
+            ;;
     esac
     if ! command -v mcli >/dev/null 2>&1; then
         echo 'Install the official mcli binary separately and put it on PATH.'

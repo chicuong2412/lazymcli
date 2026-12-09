@@ -8,7 +8,7 @@ Read-only MinIO terminal browser. Go and Bubble Tea handle the UI; the official 
 curl -fsSL https://github.com/chicuong2412/lazymcli/releases/latest/download/install.sh | sh
 ```
 
-The command requires `install.sh` in the latest [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest). It detects x86-64 or ARM64, checks the archive's SHA-256 checksum, and installs `lazymcli` to `~/.local/bin` without `sudo`.
+The command requires `install.sh` in the latest [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest). It detects x86-64 or ARM64, checks the archive's SHA-256 checksum, and installs `lazymcli` to `~/.local/bin` without `sudo`. If needed, it adds `~/.local/bin` to your shell's startup configuration. Open a new terminal for the PATH change to take effect.
 
 Install the official `mcli` binary separately and put both binaries on `PATH`. Use a dedicated read-only service account for each alias.
 
