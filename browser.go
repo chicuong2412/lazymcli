@@ -25,6 +25,9 @@ type browser struct {
 	marked           map[string]bool
 	picker           *folderPicker
 	provider         *providerForm
+	theme            int
+	choosingTheme    bool
+	themeCursor      int
 	width, height    int
 	pattern          string
 	filter           string
@@ -50,10 +53,10 @@ type result struct {
 	err           error
 }
 
-func runBrowser(ctx context.Context, client client, start location, downloadDir string) error {
+func runBrowser(ctx context.Context, client client, start location, downloadDir string, theme int) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := &browser{ctx: ctx, client: client, start: start, downloadDir: downloadDir}
+	m := &browser{ctx: ctx, client: client, start: start, downloadDir: downloadDir, theme: theme}
 	if _, err := tea.NewProgram(m, tea.WithContext(ctx)).Run(); err != nil {
 		return errors.New("could not run terminal browser")
 	}
@@ -236,6 +239,10 @@ func (m *browser) key(k, text string) tea.Cmd {
 		}
 		return nil
 	}
+	if m.choosingTheme {
+		m.themeKey(k)
+		return nil
+	}
 	helpKey := k == "help" || k == "f1" || k == "?" || text == "?"
 	if m.help != nil {
 		if helpKey || k == "esc" || k == "enter" || k == "h" || k == "left" {
@@ -252,6 +259,10 @@ func (m *browser) key(k, text string) tea.Cmd {
 		}
 		if m.provider != nil {
 			return m.providerKey(k, text)
+		}
+		if k == "t" {
+			m.choosingTheme, m.themeCursor = true, m.theme
+			return nil
 		}
 	}
 	if k == "g" {
