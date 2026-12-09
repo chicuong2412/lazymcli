@@ -1,0 +1,139 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+type folderListing struct {
+	dir     string
+	folders []entry
+}
+
+type folderPicker struct {
+	folderListing
+	selected, offset int
+	files            []entry
+}
+
+func (m *browser) pickFolder() tea.Cmd {
+	files := make([]entry, 0, len(m.marked))
+	for _, e := range m.entries {
+		if !e.folder && m.marked[e.target] {
+			files = append(files, e)
+		}
+	}
+	if len(files) == 0 {
+		entries, _, _ := m.visibleEntries()
+		if len(entries) == 0 || entries[m.selected].folder {
+			return nil
+		}
+		files = append(files, entries[m.selected])
+	}
+	m.picker = &folderPicker{folderListing: folderListing{dir: m.downloadDir}, files: files}
+	return m.loadFolder(m.downloadDir)
+}
+
+func (m *browser) loadFolder(dir string) tea.Cmd {
+	return m.run("Reading local folders…", func(ctx context.Context) result {
+		contents, err := os.ReadDir(dir)
+		if err != nil {
+			return result{err: fmt.Errorf("could not open folder: %s", printable(dir))}
+		}
+		listing := &folderListing{dir: dir}
+		if parent := filepath.Dir(dir); parent != dir {
+			listing.folders = append(listing.folders, entry{name: "../", target: parent, folder: true})
+		}
+		for _, item := range contents {
+			if ctx.Err() != nil {
+				return result{err: ctx.Err()}
+			}
+			target := filepath.Join(dir, item.Name())
+			isDir := item.IsDir()
+			if item.Type()&os.ModeSymlink != 0 {
+				info, err := os.Stat(target)
+				isDir = err == nil && info.IsDir()
+			}
+			if isDir {
+				listing.folders = append(listing.folders, entry{name: item.Name() + "/", target: target, folder: true})
+			}
+		}
+		return result{folder: listing}
+	})
+}
+
+func (m *browser) folderKey(key string) tea.Cmd {
+	p := m.picker
+	switch key {
+	case "esc":
+		m.picker, m.status = nil, ""
+	case "backspace", "left", "h":
+		if parent := filepath.Dir(p.dir); parent != p.dir {
+			return m.loadFolder(parent)
+		}
+	case "enter", "right", "l":
+		if len(p.folders) != 0 {
+			return m.loadFolder(p.folders[p.selected].target)
+		}
+	case "s":
+		return m.savePicked(p.dir, "")
+	case "p":
+		m.prompt, m.input = "folder", ""
+	case "n":
+		if len(p.files) == 1 {
+			m.prompt, m.input = "download", ""
+			name := path.Base(p.files[0].name)
+			if localName(name) && printable(name) == name {
+				m.input = name
+			}
+		}
+	}
+	return nil
+}
+
+func (m *browser) savePicked(dir, rename string) tea.Cmd {
+	p := m.picker
+	m.picker = nil
+	c := m.client
+	return m.run(fmt.Sprintf("Downloading %d file(s)…", len(p.files)), func(ctx context.Context) result {
+		var r result
+		failed, firstError, lastName := 0, "", ""
+		for _, e := range p.files {
+			if ctx.Err() != nil {
+				break
+			}
+			name := path.Base(e.name)
+			if rename != "" {
+				name = rename
+			}
+			if err := c.download(ctx, e.target, dir, name); err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				failed++
+				if firstError == "" {
+					firstError = err.Error() + " (" + printable(name) + ")"
+				}
+				continue
+			}
+			r.saved = append(r.saved, e.target)
+			lastName = name
+		}
+		switch {
+		case ctx.Err() != nil:
+			r.status = fmt.Sprintf("Cancelled · %d/%d saved", len(r.saved), len(p.files))
+		case failed > 0:
+			r.status = fmt.Sprintf("%d saved, %d failed · %s", len(r.saved), failed, firstError)
+		case len(p.files) == 1:
+			r.status = "Saved " + printable(filepath.Join(dir, lastName))
+		default:
+			r.status = fmt.Sprintf("Saved %d files to %s", len(r.saved), printable(dir))
+		}
+		return r
+	})
+}
