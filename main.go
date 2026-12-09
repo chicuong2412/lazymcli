@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "Usage: lazymcli [--theme default|gruvbox|dracula|tokyo-night] [ALIAS[/BUCKET]]\n       lazymcli --version"
+	const usage = "Usage: lazymcli [--theme default|gruvbox|dracula|tokyo-night] [ALIAS[/BUCKET]]\n       lazymcli --version\n       lazymcli update [check]"
 	if slices.Equal(args, []string{"--version"}) {
 		fmt.Println("lazymcli", version)
 		return nil
@@ -31,6 +32,18 @@ func run(args []string) error {
 	if slices.Equal(args, []string{"--help"}) || slices.Equal(args, []string{"-h"}) {
 		fmt.Println(usage)
 		return nil
+	}
+	if len(args) > 0 && args[0] == "update" {
+		if len(args) > 1 && !slices.Equal(args[1:], []string{"check"}) {
+			return errors.New("Usage: lazymcli update [check]")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		message, err := githubReleases.update(ctx, len(args) == 1, 0)
+		if err == nil {
+			fmt.Println(message)
+		}
+		return err
 	}
 	flags := flag.NewFlagSet("lazymcli", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

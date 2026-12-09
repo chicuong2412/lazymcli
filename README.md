@@ -12,6 +12,23 @@ The command requires `install.sh` in the latest [GitHub release](https://github.
 
 Install the official `mcli` binary separately and put both binaries on `PATH`. Use a dedicated read-only service account for each alias.
 
+## Updates
+
+- `lazymcli update` upgrades standalone Linux releases installed at `~/.local/bin/lazymcli`. It verifies the release archive's SHA-256 checksum before replacing the binary. Other installations show upgrade guidance. You can also rerun the installer to upgrade.
+- `lazymcli update check` always fetches the latest GitHub release. In the TUI, click **U Check for Updates** on the Aliases screen (**U Check** in compact mode), or press uppercase `U` while browsing. These checks report availability without installing anything.
+
+Configure startup checks in `~/.config/lazymcli/config.yaml` (or `$XDG_CONFIG_HOME/lazymcli/config.yaml`):
+
+```yaml
+updates:
+  mode: notify
+  cacheMaxAge: 1h
+```
+
+`off` disables startup checks. `notify` (default) shows available updates. `auto` installs updates for standalone installations and shows guidance for others. Restart `lazymcli` after an update to use the new version.
+
+`cacheMaxAge` controls how long startup checks reuse a cached GitHub release lookup. Use a positive duration such as `15m`, `1h`, or `2h30m`. Manual checks ignore the cache. Development builds can check the latest release manually; rebuild from source to update them.
+
 ## Build from source
 
 Install Go 1.26+.
@@ -33,8 +50,9 @@ go build .
 | `l`, `→`, or `Enter` | Open alias, bucket, or folder; show object metadata |
 | `h` or `←` | Go up one level or close metadata |
 | `Esc` | Go back or cancel current operation |
-| `?` or `F1` | Show shortcuts for the current screen |
+| `?` or `F1` | Open keybindings for the current screen; `/` filters, `Esc` closes |
 | `t` | Choose Default, Gruvbox, Dracula, or Tokyo Night theme |
+| `U` (`Shift+U`) | Check for updates |
 | `f` | Filter the loaded list by name as you type |
 | `/` | Recursively search current prefix by name wildcard, e.g. `*.pdf` |
 | `y` | Copy selected object's `alias/bucket/key` path |
@@ -47,7 +65,7 @@ go build .
 
 On the Aliases screen, press `a` or click **Add Provider**. Enter an unused alias name, the endpoint URL (for example, `https://minio.example.com`), an access key, and a secret key. Use `Tab` or click to move between fields, then choose **Save Provider**. Both keys are masked and passed to `mcli` through stdin. The alias is saved to `mcli`'s config using S3v4; opening it checks connectivity and permissions.
 
-The browser honors `MC_CONFIG_DIR` and existing `MC_HOST_*` aliases. It delegates credential storage to `mcli` and keeps object operations read-only. There is no telemetry or automatic updater. The service account's policy is the server-side security boundary: grant only permitted bucket listing and object reads. `s3:ListAllMyBuckets` is only needed when browsing the alias's bucket list.
+The browser honors `MC_CONFIG_DIR` and existing `MC_HOST_*` aliases. It delegates credential storage to `mcli` and keeps object operations read-only. There is no telemetry. The service account's policy is the server-side security boundary: grant only permitted bucket listing and object reads. `s3:ListAllMyBuckets` is only needed when browsing the alias's bucket list.
 
 Vim scrolling works in browser lists, object metadata, and the folder picker. In text fields, `Ctrl+U` clears input.
 
