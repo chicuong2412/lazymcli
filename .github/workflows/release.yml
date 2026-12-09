@@ -37,6 +37,7 @@ jobs:
         run: |
           go test -race ./...
           go vet ./...
+          sh -n install.sh
       - name: Build release archives
         run: |
           mkdir -p dist
@@ -52,8 +53,10 @@ jobs:
       - name: Sign build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: 'dist/*.tar.gz'
+          subject-path: |
+            dist/*.tar.gz
+            install.sh
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS install.sh --verify-tag --generate-notes

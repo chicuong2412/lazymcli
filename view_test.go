@@ -165,3 +165,62 @@ func TestVimNavigation(t *testing.T) {
 		})
 	}
 }
+
+func TestThemePicker(t *testing.T) {
+	m := browser{width: 80, height: 24, entries: []entry{{name: "one"}, {name: "two"}}, selected: 1}
+	m.key("t", "t")
+	m.key("j", "j")
+	if got := m.View().Content; !strings.Contains(got, "38;2;254;128;25") || !strings.Contains(got, "48;2;131;165;152") || !strings.Contains(ansi.Strip(got), "▸ Gruvbox") {
+		t.Fatal("moving selection should preview Gruvbox")
+	}
+	m.key("esc", "")
+	if m.choosingTheme || m.theme != 0 || m.selected != 1 || !strings.Contains(m.View().Content, "38;2;255;165;90") {
+		t.Fatal("cancel should restore Default and keep browser selection")
+	}
+	m.key("t", "t")
+	m.key("up", "")
+	if got := m.View(); got.BackgroundColor != ansi.XParseColor("#16161e") || !strings.Contains(ansi.Strip(got.Content), "▸ Tokyo Night") {
+		t.Fatal("moving selection should preview Tokyo Night with its background")
+	}
+	m.key("up", "")
+	m.key("enter", "")
+	if got := m.View(); m.choosingTheme || m.theme != 2 || got.BackgroundColor != ansi.XParseColor("#282a36") || !strings.Contains(got.Content, "38;2;255;121;198") {
+		t.Fatal("enter should apply Dracula")
+	}
+	_, actions, x := m.footer()
+	for _, action := range actions {
+		if action.key == "t" {
+			m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: m.height - 1})
+			break
+		}
+		x += ansi.StringWidth(action.label + shortcutGap)
+	}
+	if !m.choosingTheme || m.themeCursor != 2 {
+		t.Fatal("footer should open picker on active theme")
+	}
+	if got := ansi.Strip(m.View().Content); !strings.Contains(got, "╭─ Aliases ") || !strings.Contains(got, "╭─ Theme ") {
+		t.Fatal("theme popup should appear over the browser panel")
+	}
+	_, x, y := m.themePopupPosition()
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x - 1, Y: y + 2})
+	if !m.choosingTheme || m.theme != 2 {
+		t.Fatal("click outside popup should leave selection unchanged")
+	}
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x + 2, Y: y + 2})
+	if m.choosingTheme || m.theme != 1 {
+		t.Fatal("click should apply Gruvbox from the popup")
+	}
+	m.key("t", "t")
+	m.key("down", "")
+	m.Update(tea.WindowSizeMsg{Width: 24, Height: 5})
+	_, x, y = m.listPosition()
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+	if m.choosingTheme || m.theme != 1 {
+		t.Fatal("click should apply Gruvbox from first visible row in compact picker")
+	}
+	m.key("f", "f")
+	m.key("t", "t")
+	if m.choosingTheme || m.input != "t" {
+		t.Fatal("typing in filter should leave picker closed")
+	}
+}

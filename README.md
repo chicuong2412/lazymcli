@@ -2,9 +2,19 @@
 
 Read-only MinIO terminal browser. Go and Bubble Tea handle the UI; the official `mcli` binary handles S3 and credentials.
 
-## Run
+## Install on Linux
 
-Install Go 1.26+ and put the official `mcli` binary on `PATH`. Use a dedicated read-only service account for each alias.
+```sh
+curl -fsSL https://github.com/chicuong2412/lazymcli/releases/latest/download/install.sh | sh
+```
+
+The command requires `install.sh` in the latest [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest). It detects x86-64 or ARM64, checks the archive's SHA-256 checksum, and installs `lazymcli` to `~/.local/bin` without `sudo`.
+
+Install the official `mcli` binary separately and put both binaries on `PATH`. Use a dedicated read-only service account for each alias.
+
+## Build from source
+
+Install Go 1.26+.
 
 ```sh
 go build .
@@ -24,6 +34,7 @@ go build .
 | `h` or `←` | Go up one level or close metadata |
 | `Esc` | Go back or cancel current operation |
 | `?` or `F1` | Show shortcuts for the current screen |
+| `t` | Choose Default, Gruvbox, Dracula, or Tokyo Night theme |
 | `f` | Filter the loaded list by name as you type |
 | `/` | Recursively search current prefix by name wildcard, e.g. `*.pdf` |
 | `y` | Copy selected object's `alias/bucket/key` path |
@@ -40,6 +51,8 @@ The browser honors `MC_CONFIG_DIR` and existing `MC_HOST_*` aliases. It delegate
 
 Vim scrolling works in browser lists, object metadata, and the folder picker. In text fields, `Ctrl+U` clears input.
 
+Press `t` or click **Theme** to open the theme picker over the browser. Use `↑` / `↓` or `j` / `k` to preview, then `Enter` to apply or `Esc` to cancel. Clicking a theme applies it immediately. Theme changes last for the current session; use `lazymcli --theme tokyo-night` to pick a startup theme. Dracula and Tokyo Night set a full-screen background. Default and Gruvbox use your terminal background outside the panel.
+
 `f` matches names case-insensitively in loaded aliases, buckets, objects, or search results. Press `Enter` to keep the filter or `Esc` to cancel editing. After applying a filter, `Esc` clears it. Marks survive filtering; downloads include all marked objects, including ones hidden by the filter.
 
 `y` also works from object metadata. It uses `wl-copy` when available in a local Wayland session, otherwise the terminal's OSC 52 clipboard support.
@@ -49,22 +62,3 @@ The folder picker starts in the launch directory. Use `l` or `Enter` to open fol
 In mouse-capable terminals, scroll with the wheel, click a folder to open it, and click a file's checkbox to mark it. Click a filename to highlight it. The underlined footer actions are clickable, including **All/None**, **Download**, and **Save Here**.
 
 The destination folder must already exist and support hard links. Files in a batch keep their original names and save independently. Existing files are never overwritten; failures leave affected files marked for retry.
-
-## Releases
-
-Start with `v0.1.0` after merging to `main` and smoke-testing with the official `mcli`. Release when a fix or feature is ready. Before `v1.0.0`, use patch bumps (`v0.1.1`) for fixes and minor bumps (`v0.2.0`) for features or breaking changes. Use `v1.0.0` once CLI behavior is stable enough to support compatibility.
-
-From an up-to-date `main`, publish by pushing an annotated version tag. Push one release tag at a time:
-
-```sh
-git tag -a v0.1.0 -m 'Release v0.1.0'
-git push origin v0.1.0
-```
-
-GitHub Actions tests the tagged commit and publishes Linux `amd64` and `arm64` archives, SHA-256 checksums, and keyless signed build provenance. The archive contains `lazymcli`; install `mcli` separately. Local builds report `dev` unless built with an explicit version.
-
-Verify a downloaded archive before extracting it:
-
-```sh
-gh attestation verify lazymcli_v0.1.0_linux_amd64.tar.gz --repo chicuong2412/lazymcli
-```

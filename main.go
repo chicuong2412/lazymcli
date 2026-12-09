@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +23,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "Usage: lazymcli [ALIAS[/BUCKET]]\n       lazymcli --version"
+	const usage = "Usage: lazymcli [--theme default|gruvbox|dracula|tokyo-night] [ALIAS[/BUCKET]]\n       lazymcli --version"
 	if slices.Equal(args, []string{"--version"}) {
 		fmt.Println("lazymcli", version)
 		return nil
@@ -30,6 +32,19 @@ func run(args []string) error {
 		fmt.Println(usage)
 		return nil
 	}
+	flags := flag.NewFlagSet("lazymcli", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	themeName := flags.String("theme", "default", "color theme")
+	if err := flags.Parse(args); err != nil {
+		return errors.New(usage)
+	}
+	themeIndex := slices.IndexFunc(themes[:], func(t theme) bool {
+		return strings.EqualFold(strings.ReplaceAll(t.name, " ", "-"), *themeName)
+	})
+	if themeIndex < 0 {
+		return errors.New("invalid theme: choose default, gruvbox, dracula, or tokyo-night")
+	}
+	args = flags.Args()
 	var start location
 	if len(args) > 1 {
 		return errors.New(usage)
@@ -71,5 +86,5 @@ func run(args []string) error {
 		c.env = append(c.env, "MC_CONFIG_DIR="+config)
 	}
 	c.env = append(c.env, "MC_UPDATE=off", "MINIO_UPDATE=off")
-	return runBrowser(context.Background(), c, start, downloadDir)
+	return runBrowser(context.Background(), c, start, downloadDir, themeIndex)
 }
