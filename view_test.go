@@ -224,3 +224,32 @@ func TestThemePicker(t *testing.T) {
 		t.Fatal("typing in filter should leave picker closed")
 	}
 }
+
+func TestHelpPopup(t *testing.T) {
+	m := browser{width: 100, height: 26, updateNotice: "Update available: v1.2.3"}
+	m.key("?", "?")
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, "╭─ Alias") || !strings.Contains(view, "╭─ Keybindings ") ||
+		strings.Count(view, "U  Check for Updates") != 1 || strings.Contains(view, m.updateNotice) {
+		t.Fatalf("incorrect help overlay:\n%s", view)
+	}
+	_, _, top := m.helpPopupPosition()
+	_, _, x := m.footer()
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: top + m.helpRowCount() + 2})
+	m.Update(tea.PasteMsg{Content: "updates"})
+	if matches := m.helpMatches(); len(matches) != 1 || matches[0].key != updateKey {
+		t.Fatalf("filter should match only the update binding: %+v", matches)
+	}
+	m.key("enter", "")
+	m.Update(tea.WindowSizeMsg{Width: 24, Height: 8})
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Filter: updates") || strings.Contains(view, "Add Provider") {
+		t.Fatalf("compact help lost filter:\n%s", view)
+	}
+	m.key("esc", "")
+	if m.help != nil {
+		t.Fatal("Escape should close help")
+	}
+	if cmd := m.key("shift+u", "U"); cmd == nil || !m.checkingUpdates {
+		t.Fatal("uppercase U should start a manual update check")
+	}
+}

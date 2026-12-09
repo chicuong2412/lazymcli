@@ -50,9 +50,6 @@ func (m *browser) View() tea.View {
 	if m.provider != nil {
 		title, breadcrumb = "Add Provider", "S3-compatible endpoint · use read-only credentials"
 	}
-	if m.help != nil {
-		title, breadcrumb = "Shortcuts · "+title, "Scroll with j/k · Esc to close"
-	}
 	if m.choosingTheme && m.compact() {
 		title, breadcrumb = "Choose Theme", "Move to preview · click to apply"
 	}
@@ -60,6 +57,13 @@ func (m *browser) View() tea.View {
 	width, _, bodyTop := m.listPosition()
 	footer, _, _ := m.footer()
 	if m.compact() {
+		if m.help != nil {
+			lines := []string{t.accent.Styled(fill("Keybindings", m.width)), m.helpFilterLine(m.width)}
+			lines = append(lines, m.helpRows(m.width)...)
+			lines = append(lines, footer)
+			view.SetContent(strings.Join(lines[:min(len(lines), m.height)], "\n"))
+			return view
+		}
 		rows, summary := m.body(m.width)
 		lines := append([]string{t.accent.Styled(ansi.Truncate(title+" · READ ONLY", m.width, "…"))}, rows...)
 		lines = append(lines, m.statusLine(m.width, summary), footer)
@@ -81,9 +85,7 @@ func (m *browser) View() tea.View {
 		row(t.text.Styled(strings.Repeat(" ", inner))),
 	}
 	columns := "  NAME"
-	if m.help != nil {
-		columns = "  KEYBOARD SHORTCUTS"
-	} else if m.provider != nil {
+	if m.provider != nil {
 		columns = "  CONFIGURATION"
 	} else if m.picker != nil {
 		columns = "  LOCAL FOLDERS"
@@ -96,8 +98,12 @@ func (m *browser) View() tea.View {
 	for _, line := range rows {
 		card = append(card, row(line))
 	}
+	divider := t.border.Styled(strings.Repeat("─", inner))
+	if m.updateNotice != "" && m.help == nil {
+		divider = t.title.Styled(fill(m.updateNotice, inner))
+	}
 	card = append(card,
-		row(t.border.Styled(strings.Repeat("─", inner))),
+		row(divider),
 		row(m.statusLine(inner, summary)),
 		t.border.Styled("╰"+strings.Repeat("─", width-2)+"╯"),
 	)
@@ -108,10 +114,14 @@ func (m *browser) View() tea.View {
 	for i, line := range card {
 		screen[top+i] = center(line, m.width)
 	}
-	if m.choosingTheme {
-		m.drawThemePopup(screen)
+	if m.help != nil {
+		m.drawHelpPopup(screen, footer)
+	} else {
+		if m.choosingTheme {
+			m.drawThemePopup(screen)
+		}
+		screen[m.height-1] = footer
 	}
-	screen[m.height-1] = footer
 	view.SetContent(strings.Join(screen, "\n"))
 	return view
 }
@@ -142,9 +152,6 @@ func (m *browser) visibleEntries() ([]entry, *int, *int) {
 }
 
 func (m *browser) textPanel() ([]string, *int) {
-	if m.help != nil {
-		return m.help, &m.helpOffset
-	}
 	return m.details, &m.detailOffset
 }
 
@@ -152,7 +159,7 @@ func (m *browser) body(width int) ([]string, string) {
 	if m.choosingTheme && m.compact() {
 		return m.themeRows(width, m.rows()), "Enter apply · Esc cancel"
 	}
-	if m.provider != nil && m.help == nil {
+	if m.provider != nil {
 		return m.providerRows(width), "Tab or click to switch fields"
 	}
 	entries, selected, offset := m.visibleEntries()
@@ -274,15 +281,21 @@ func (m *browser) themePopupPosition() (width, x, y int) {
 func (m *browser) drawThemePopup(screen []string) {
 	width, x, y := m.themePopupPosition()
 	t := m.currentTheme()
-	const title = " Theme "
+	rows := m.themeRows(width-4, len(themes))
+	hint := fill(center(ansi.Truncate("↑/↓ Preview · Enter Apply · Esc Cancel", width-4, "…"), width-4), width-4)
+	rows = append(rows, t.muted.Styled(hint))
+	m.drawPopup(screen, width, x, y, " Theme ", rows)
+}
+
+func (m *browser) drawPopup(screen []string, width, x, y int, title string, rows []string) {
+	t := m.currentTheme()
 	lines := []string{t.border.Styled("╭─") + t.title.Styled(title) + t.border.Styled(strings.Repeat("─", width-3-len(title))+"╮")}
 	edge := t.border.Styled("│")
 	pad := t.text.Styled(" ")
-	for _, row := range m.themeRows(width-4, len(themes)) {
+	for _, row := range rows {
 		lines = append(lines, edge+pad+row+pad+edge)
 	}
-	hint := fill(center(ansi.Truncate("↑/↓ Preview · Enter Apply · Esc Cancel", width-4, "…"), width-4), width-4)
-	lines = append(lines, edge+pad+t.muted.Styled(hint)+pad+edge, t.border.Styled("╰"+strings.Repeat("─", width-2)+"╯"))
+	lines = append(lines, t.border.Styled("╰"+strings.Repeat("─", width-2)+"╯"))
 	for i, line := range lines {
 		under := screen[y+i]
 		left := fill(ansi.Cut(under, 0, x), x)
@@ -320,7 +333,7 @@ func (m *browser) providerRows(width int) []string {
 
 func (m *browser) statusLine(width int, summary string) string {
 	t := m.currentTheme()
-	if m.help != nil || (m.choosingTheme && m.compact()) {
+	if m.choosingTheme && m.compact() {
 		return t.muted.Styled(fill(summary, width))
 	}
 	switch m.prompt {
@@ -339,10 +352,18 @@ func (m *browser) statusLine(width int, summary string) string {
 	if m.status != "" {
 		return t.text.Styled(fill(m.status, width))
 	}
+	if m.compact() && m.updateNotice != "" {
+		return t.title.Styled(fill(m.updateNotice, width))
+	}
 	return t.muted.Styled(fill(summary, width))
 }
 
 type shortcut struct{ label, key string }
+
+const (
+	updateKey   = "U"
+	updateLabel = "Check for Updates"
+)
 
 func (m *browser) shortcuts() []shortcut {
 	back := shortcut{"Esc Back", "esc"}
@@ -353,7 +374,10 @@ func (m *browser) shortcuts() []shortcut {
 	case m.choosingTheme:
 		return []shortcut{{"Enter Apply", "enter"}, {"Esc Cancel", "esc"}}
 	case m.help != nil:
-		return []shortcut{{"Esc Close Help", "esc"}}
+		if m.filteringHelp {
+			return []shortcut{{"Enter Done", "enter"}, {"Esc Back", "esc"}}
+		}
+		return []shortcut{{"/ Filter", "/"}, {"Esc Back", "esc"}}
 	case m.prompt == "filter":
 		return []shortcut{{"Enter Apply", "enter"}, {"Esc Cancel", "esc"}, {"Ctrl+U Clear", "ctrl+u"}}
 	case m.prompt == "search":
@@ -377,53 +401,14 @@ func (m *browser) shortcuts() []shortcut {
 	case m.loc.bucket != "":
 		return []shortcut{{"d Download", "d"}, {"a All/None", "a"}, back, {"Enter Open", "enter"}, {"/ Search", "/"}, {"r Refresh", "r"}, {"q Quit", "q"}}
 	case m.loc.alias == "":
+		update := shortcut{updateKey + " " + updateLabel, updateKey}
 		if m.filter != "" {
-			return []shortcut{{"a Add Provider", "a"}, back, {"r Refresh", "r"}, {"q Quit", "q"}}
+			return []shortcut{{"a Add Provider", "a"}, update, back, {"r Refresh", "r"}, {"q Quit", "q"}}
 		}
-		return []shortcut{{"a Add Provider", "a"}, {"r Refresh", "r"}, {"q Quit", "q"}}
+		return []shortcut{{"a Add Provider", "a"}, update, {"r Refresh", "r"}, {"q Quit", "q"}}
 	default:
 		return []shortcut{back, {"r Refresh", "r"}, {"q Quit", "q"}}
 	}
-}
-
-func (m *browser) openHelp() {
-	var lines []string
-	for _, action := range m.shortcuts() {
-		lines = append(lines, action.label)
-	}
-	switch {
-	case m.prompt != "" || m.provider != nil:
-		lines = append(lines, "Backspace  Delete last character")
-		if m.provider != nil {
-			lines = append(lines, "Shift+Tab  Previous field", "Enter  Next field / save")
-		}
-	default:
-		switch {
-		case m.details != nil:
-			lines = append(lines, "y  Copy object path")
-		case m.picker != nil:
-			lines = append(lines, "l / Enter  Open folder", "h / Left  Parent folder")
-		default:
-			lines = append(lines, "f  Filter current list")
-			if m.loc.alias != "" {
-				lines = append(lines, "h / Left  Go back")
-			}
-			if m.loc.bucket == "" {
-				lines = append(lines, "l / Enter  Open selection")
-			} else {
-				lines = append(lines, "l / Right  Open selection", "Space  Mark object", "y  Copy object path")
-			}
-		}
-		lines = append(lines,
-			"t  Choose color theme",
-			"j/k or arrows  Move one row",
-			"Ctrl+D  Half page down",
-			"u / Ctrl+U  Half page up",
-			"Ctrl+F/B  Full page down/up",
-			"PgDn/PgUp  Full page down/up",
-			"gg/G or Home/End  Top/bottom")
-	}
-	m.help, m.helpOffset = lines, 0
 }
 
 const shortcutGap = " · "
@@ -437,24 +422,41 @@ func (m *browser) footer() (string, []shortcut, int) {
 			actions = slices.Insert(actions, index, shortcut{"t Theme", "t"})
 		}
 	}
+	limit, left := m.width, 0
+	if m.help != nil && !m.compact() {
+		width, x, _ := m.helpPopupPosition()
+		limit, left = width-4, x+2
+	}
 	var labels []string
 	width := 0
 	for i, action := range actions {
+		if action.key == updateKey && m.compact() {
+			action.label = updateKey + " Check"
+			actions[i] = action
+		}
 		extra := ansi.StringWidth(action.label)
 		if i > 0 {
 			extra += ansi.StringWidth(shortcutGap)
 		}
-		if width+extra > m.width {
+		if width+extra > limit {
 			break
 		}
-		labels = append(labels, ansi.NewStyle().Underline(true).Styled(action.label))
+		label := action.label
+		if m.help == nil {
+			label = ansi.NewStyle().Underline(true).Styled(label)
+		}
+		labels = append(labels, label)
 		width += extra
 	}
 	text := strings.Join(labels, shortcutGap)
 	if m.compact() {
 		return text, actions[:len(labels)], 0
 	}
-	return center(text, m.width), actions[:len(labels)], (m.width - width) / 2
+	text = center(text, limit)
+	if m.help != nil {
+		text = m.currentTheme().muted.Styled(fill(text, limit))
+	}
+	return text, actions[:len(labels)], left + (limit-width)/2
 }
 
 func (m *browser) click(mouse tea.Mouse) tea.Cmd {
@@ -462,7 +464,12 @@ func (m *browser) click(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	m.pendingG = false
-	if mouse.Y == m.height-1 {
+	footerY := m.height - 1
+	if m.help != nil && !m.compact() {
+		_, _, y := m.helpPopupPosition()
+		footerY = y + m.helpRowCount() + 2
+	}
+	if mouse.Y == footerY {
 		_, actions, x := m.footer()
 		for _, action := range actions {
 			end := x + ansi.StringWidth(action.label)

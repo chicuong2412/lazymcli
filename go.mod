@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	charm.land/bubbletea/v2 v2.2.0
 	github.com/charmbracelet/x/ansi v0.12.0
+	go.yaml.in/yaml/v3 v3.0.5
 )
 
 require (

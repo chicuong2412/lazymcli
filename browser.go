@@ -35,11 +35,19 @@ type browser struct {
 	prompt, input    string
 	details          []string
 	detailOffset     int
-	help             []string
-	helpOffset       int
 	status           string
 	cancel           context.CancelFunc
 	quitting         bool
+
+	help          []shortcut
+	helpOffset    int
+	helpFilter    string
+	filteringHelp bool
+
+	updates            updateSettings
+	updateNotice       string
+	checkingUpdates    bool
+	pendingUpdateCheck bool
 }
 
 type result struct {
@@ -57,13 +65,24 @@ func runBrowser(ctx context.Context, client client, start location, downloadDir 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := &browser{ctx: ctx, client: client, start: start, downloadDir: downloadDir, theme: theme}
+	settings, err := loadUpdateSettings()
+	if err != nil {
+		m.updateNotice = "Update config: " + printable(err.Error())
+	}
+	m.updates = settings
 	if _, err := tea.NewProgram(m, tea.WithContext(ctx)).Run(); err != nil {
 		return errors.New("could not run terminal browser")
 	}
 	return nil
 }
 
-func (m *browser) Init() tea.Cmd { return m.reload() }
+func (m *browser) Init() tea.Cmd {
+	reload := m.reload()
+	if m.updates.Mode == "off" || m.updates.Mode == "" || !releaseTag.MatchString(version) {
+		return reload
+	}
+	return tea.Batch(reload, m.checkUpdates(false))
+}
 
 func (m *browser) run(status string, work func(context.Context) result) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -147,10 +166,21 @@ func (m *browser) open(e entry) tea.Cmd {
 
 func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case updateResult:
+		m.checkingUpdates = false
+		m.updateNotice = msg.notice
+		pending := m.pendingUpdateCheck
+		m.pendingUpdateCheck = false
+		if pending && !msg.manual {
+			return m, m.checkUpdates(true)
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		lines, offset := m.textPanel()
 		*offset = min(*offset, max(0, len(lines)-m.rows()))
+		if m.help != nil {
+			m.helpOffset = min(m.helpOffset, max(0, len(m.helpMatches())-m.helpRowCount()))
+		}
 	case result:
 		m.cancel()
 		m.cancel = nil
@@ -200,6 +230,10 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		m.pendingG = false
 		if m.help != nil {
+			if m.filteringHelp {
+				m.helpFilter += printable(msg.Content)
+				m.helpOffset = 0
+			}
 			return m, nil
 		}
 		if m.provider != nil && m.cancel == nil {
@@ -225,7 +259,7 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *browser) key(k, text string) tea.Cmd {
 	jumpToTop := m.pendingG && k == "g"
 	m.pendingG = false
-	if k == "ctrl+c" || (k == "q" && m.prompt == "" && (m.provider == nil || m.cancel != nil)) {
+	if k == "ctrl+c" || (k == "q" && m.prompt == "" && (m.provider == nil || m.cancel != nil) && !(m.help != nil && m.filteringHelp)) {
 		if m.cancel == nil {
 			return tea.Quit
 		}
@@ -245,8 +279,36 @@ func (m *browser) key(k, text string) tea.Cmd {
 	}
 	helpKey := k == "help" || k == "f1" || k == "?" || text == "?"
 	if m.help != nil {
-		if helpKey || k == "esc" || k == "enter" || k == "h" || k == "left" {
+		if k == "esc" || k == "f1" || k == "help" {
 			m.help = nil
+			return nil
+		}
+		if m.filteringHelp {
+			switch k {
+			case "enter":
+				m.filteringHelp = false
+				return nil
+			case "backspace":
+				_, size := utf8.DecodeLastRuneInString(m.helpFilter)
+				m.helpFilter = m.helpFilter[:len(m.helpFilter)-size]
+			case "ctrl+u":
+				m.helpFilter = ""
+			default:
+				if text == "" {
+					m.scrollKey(k)
+					return nil
+				}
+				m.helpFilter += printable(text)
+			}
+			m.helpOffset = 0
+			return nil
+		}
+		if helpKey || k == "enter" || k == "h" || k == "left" {
+			m.help = nil
+			return nil
+		}
+		if k == "/" || text == "/" {
+			m.filteringHelp = true
 			return nil
 		}
 	} else if k == "help" || k == "f1" || (helpKey && m.prompt == "" && m.provider == nil) {
@@ -263,6 +325,9 @@ func (m *browser) key(k, text string) tea.Cmd {
 		if k == "t" {
 			m.choosingTheme, m.themeCursor = true, m.theme
 			return nil
+		}
+		if k == updateKey || k == "shift+u" || k == "shift+U" {
+			return m.checkUpdates(true)
 		}
 	}
 	if k == "g" {
@@ -355,7 +420,11 @@ func (m *browser) scrollKey(key string) bool {
 	entries, pos, offset := m.visibleEntries()
 	rows := max(1, m.rows())
 	last := max(0, len(entries)-1)
-	if lines, panelOffset := m.textPanel(); lines != nil {
+	if m.help != nil {
+		rows = max(1, m.helpRowCount())
+		pos, offset = &m.helpOffset, nil
+		last = max(0, len(m.helpMatches())-rows)
+	} else if lines, panelOffset := m.textPanel(); lines != nil {
 		pos, offset = panelOffset, nil
 		last = max(0, len(lines)-rows)
 	}
