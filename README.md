@@ -11,6 +11,7 @@ go build .
 ./lazymcli                 # Choose an alias
 ./lazymcli prod-reader     # Browse buckets in an alias
 ./lazymcli prod-reader/uploads  # Open a bucket without listing all buckets
+./lazymcli --version
 ```
 
 | Key | Action |
@@ -48,4 +49,22 @@ The folder picker starts in the launch directory. Use `l` or `Enter` to open fol
 In mouse-capable terminals, scroll with the wheel, click a folder to open it, and click a file's checkbox to mark it. Click a filename to highlight it. The underlined footer actions are clickable, including **All/None**, **Download**, and **Save Here**.
 
 The destination folder must already exist and support hard links. Files in a batch keep their original names and save independently. Existing files are never overwritten; failures leave affected files marked for retry.
-# lazymcli
+
+## Releases
+
+Start with `v0.1.0` after merging to `main` and smoke-testing with the official `mcli`. Release when a fix or feature is ready. Before `v1.0.0`, use patch bumps (`v0.1.1`) for fixes and minor bumps (`v0.2.0`) for features or breaking changes. Use `v1.0.0` once CLI behavior is stable enough to support compatibility.
+
+From an up-to-date `main`, publish by pushing an annotated version tag. Push one release tag at a time:
+
+```sh
+git tag -a v0.1.0 -m 'Release v0.1.0'
+git push origin v0.1.0
+```
+
+GitHub Actions tests the tagged commit and publishes Linux `amd64` and `arm64` archives, SHA-256 checksums, and keyless signed build provenance. The archive contains `lazymcli`; install `mcli` separately. Local builds report `dev` unless built with an explicit version.
+
+Verify a downloaded archive before extracting it:
+
+```sh
+gh attestation verify lazymcli_v0.1.0_linux_amd64.tar.gz --repo chicuong2412/lazymcli
+```

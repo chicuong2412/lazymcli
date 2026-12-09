@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+var version = "dev" // Set by the release build with -ldflags.
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -19,7 +21,11 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "Usage: lazymcli [ALIAS[/BUCKET]]"
+	const usage = "Usage: lazymcli [ALIAS[/BUCKET]]\n       lazymcli --version"
+	if slices.Equal(args, []string{"--version"}) {
+		fmt.Println("lazymcli", version)
+		return nil
+	}
 	if slices.Equal(args, []string{"--help"}) || slices.Equal(args, []string{"-h"}) {
 		fmt.Println(usage)
 		return nil
