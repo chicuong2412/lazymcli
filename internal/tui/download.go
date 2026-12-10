@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -8,29 +8,31 @@ import (
 	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
+
+	"lazymcli/internal/mcli"
 )
 
 type folderListing struct {
 	dir     string
-	folders []entry
+	folders []mcli.Entry
 }
 
 type folderPicker struct {
 	folderListing
 	selected, offset int
-	files            []entry
+	files            []mcli.Entry
 }
 
 func (m *browser) pickFolder() tea.Cmd {
-	files := make([]entry, 0, len(m.marked))
+	files := make([]mcli.Entry, 0, len(m.marked))
 	for _, e := range m.entries {
-		if !e.folder && m.marked[e.target] {
+		if !e.Folder && m.marked[e.Target] {
 			files = append(files, e)
 		}
 	}
 	if len(files) == 0 {
 		entries, _, _ := m.visibleEntries()
-		if len(entries) == 0 || entries[m.selected].folder {
+		if len(entries) == 0 || entries[m.selected].Folder {
 			return nil
 		}
 		files = append(files, entries[m.selected])
@@ -47,7 +49,7 @@ func (m *browser) loadFolder(dir string) tea.Cmd {
 		}
 		listing := &folderListing{dir: dir}
 		if parent := filepath.Dir(dir); parent != dir {
-			listing.folders = append(listing.folders, entry{name: "../", target: parent, folder: true})
+			listing.folders = append(listing.folders, mcli.Entry{Name: "../", Target: parent, Folder: true})
 		}
 		for _, item := range contents {
 			if ctx.Err() != nil {
@@ -60,7 +62,7 @@ func (m *browser) loadFolder(dir string) tea.Cmd {
 				isDir = err == nil && info.IsDir()
 			}
 			if isDir {
-				listing.folders = append(listing.folders, entry{name: item.Name() + "/", target: target, folder: true})
+				listing.folders = append(listing.folders, mcli.Entry{Name: item.Name() + "/", Target: target, Folder: true})
 			}
 		}
 		return result{folder: listing}
@@ -78,7 +80,7 @@ func (m *browser) folderKey(key string) tea.Cmd {
 		}
 	case "enter", "right", "l":
 		if len(p.folders) != 0 {
-			return m.loadFolder(p.folders[p.selected].target)
+			return m.loadFolder(p.folders[p.selected].Target)
 		}
 	case "s":
 		return m.savePicked(p.dir, "")
@@ -87,8 +89,8 @@ func (m *browser) folderKey(key string) tea.Cmd {
 	case "n":
 		if len(p.files) == 1 {
 			m.prompt, m.input = "download", ""
-			name := path.Base(p.files[0].name)
-			if localName(name) && printable(name) == name {
+			name := path.Base(p.files[0].Name)
+			if mcli.LocalName(name) && printable(name) == name {
 				m.input = name
 			}
 		}
@@ -107,11 +109,11 @@ func (m *browser) savePicked(dir, rename string) tea.Cmd {
 			if ctx.Err() != nil {
 				break
 			}
-			name := path.Base(e.name)
+			name := path.Base(e.Name)
 			if rename != "" {
 				name = rename
 			}
-			if err := c.download(ctx, e.target, dir, name); err != nil {
+			if err := c.Download(ctx, e.Target, dir, name); err != nil {
 				if ctx.Err() != nil {
 					break
 				}
@@ -121,7 +123,7 @@ func (m *browser) savePicked(dir, rename string) tea.Cmd {
 				}
 				continue
 			}
-			r.saved = append(r.saved, e.target)
+			r.saved = append(r.saved, e.Target)
 			lastName = name
 		}
 		switch {

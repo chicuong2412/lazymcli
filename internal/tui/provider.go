@@ -1,13 +1,13 @@
-package main
+package tui
 
 import (
 	"context"
-	"errors"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+
+	"lazymcli/internal/mcli"
 )
 
 var providerLabels = [...]string{"Alias", "Endpoint URL", "Access key", "Secret key"}
@@ -52,29 +52,11 @@ func (p *providerForm) appendInput(text string) {
 	}
 }
 
-func validateProvider(fields [4]string) (int, error) {
-	if !aliasName.MatchString(fields[0]) {
-		return 0, errors.New("alias must start with a letter; use letters, digits, - or _")
-	}
-	endpoint := fields[1]
-	u, err := url.Parse(endpoint)
-	if err != nil || !validEndpointHost(u) || u.ForceQuery || u.RawQuery != "" ||
-		strings.ContainsRune(endpoint, '#') || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		return 1, errors.New("enter an HTTP(S) endpoint without credentials, bucket path, query or fragment")
-	}
-	for i := 2; i < len(fields); i++ {
-		if strings.TrimSpace(fields[i]) == "" || len(fields[i]) > 2048 || printable(fields[i]) != fields[i] {
-			return i, errors.New("enter a non-empty access key and secret key")
-		}
-	}
-	return 0, nil
-}
-
 func (m *browser) saveProvider() tea.Cmd {
 	p := m.provider
 	fields := p.values
 	fields[0], fields[1] = strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1])
-	if index, err := validateProvider(fields); err != nil {
+	if index, err := mcli.ValidateProvider(fields); err != nil {
 		p.focus, m.status = index, err.Error()
 		return nil
 	}
@@ -82,12 +64,12 @@ func (m *browser) saveProvider() tea.Cmd {
 	p.focus = 2
 	c := m.client
 	return m.run("Saving provider…", func(ctx context.Context) result {
-		err := c.addAlias(ctx, fields)
+		err := c.AddAlias(ctx, fields)
 		fields[2], fields[3] = "", ""
 		if err != nil {
 			return result{err: err}
 		}
-		entries, err := c.aliases(ctx)
+		entries, err := c.Aliases(ctx)
 		if err != nil {
 			return result{providerSaved: true, status: "Alias saved; press r to refresh the list"}
 		}

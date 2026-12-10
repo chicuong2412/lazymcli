@@ -1,4 +1,4 @@
-package main
+package mcli
 
 import (
 	"encoding/json"
@@ -64,56 +64,56 @@ func TestMCLIReadOnly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "config.json"), config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	c := client{binary: binary, workdir: t.TempDir(), env: []string{
+	c := NewClient(binary, t.TempDir(), []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + configDir, "MC_CONFIG_DIR=" + configDir, "MC_UPDATE=off", "MINIO_UPDATE=off",
-	}}
+	})
 	ctx := t.Context()
-	aliases, err := c.aliases(ctx)
-	if err != nil || len(aliases) != 1 || aliases[0].name != "test" {
+	aliases, err := c.Aliases(ctx)
+	if err != nil || len(aliases) != 1 || aliases[0].Name != "test" {
 		t.Fatalf("aliases: %+v, %v", aliases, err)
 	}
 	for _, check := range []struct {
-		loc           location
+		loc           Location
 		pattern, want string
 	}{
-		{location{alias: "test"}, "", "uploads/"},
-		{location{alias: "test", bucket: "uploads"}, "", "docs/"},
-		{location{alias: "test", bucket: "uploads", prefix: "docs/"}, "", "my report.pdf"},
-		{location{alias: "test", bucket: "uploads"}, "*.pdf", "docs/my report.pdf"},
-		{location{alias: "test", bucket: "uploads", prefix: "docs/"}, "*.pdf", "my report.pdf"},
+		{Location{Alias: "test"}, "", "uploads/"},
+		{Location{Alias: "test", Bucket: "uploads"}, "", "docs/"},
+		{Location{Alias: "test", Bucket: "uploads", Prefix: "docs/"}, "", "my report.pdf"},
+		{Location{Alias: "test", Bucket: "uploads"}, "*.pdf", "docs/my report.pdf"},
+		{Location{Alias: "test", Bucket: "uploads", Prefix: "docs/"}, "*.pdf", "my report.pdf"},
 	} {
-		entries, err := c.list(ctx, check.loc, check.pattern)
-		if err != nil || len(entries) != 1 || entries[0].name != check.want || entries[0].target != check.loc.target()+check.want {
-			t.Fatalf("list %s (%s): %+v, %v; want %s", check.loc.target(), check.pattern, entries, err, check.want)
+		entries, err := c.List(ctx, check.loc, check.pattern)
+		if err != nil || len(entries) != 1 || entries[0].Name != check.want || entries[0].Target != check.loc.Target()+check.want {
+			t.Fatalf("list %s (%s): %+v, %v; want %s", check.loc.Target(), check.pattern, entries, err, check.want)
 		}
 	}
 	const target = "test/uploads/docs/my report.pdf"
-	stat, err := c.stat(ctx, target)
+	stat, err := c.Stat(ctx, target)
 	if err != nil || stat.Size != int64(len(content)) {
 		t.Fatalf("stat: %+v, %v", stat, err)
 	}
 	base, dir, name := t.TempDir(), t.TempDir(), "renamed.pdf"
-	destination, err := downloadPath(base, filepath.Join(dir, name), "report.pdf")
+	destination, err := DownloadPath(base, filepath.Join(dir, name), "report.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.download(ctx, target, filepath.Dir(destination), filepath.Base(destination)); err != nil {
+	if err := c.Download(ctx, target, filepath.Dir(destination), filepath.Base(destination)); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != content {
 		t.Fatalf("download: %q, %v", data, err)
 	}
-	if err := c.download(ctx, target, dir, name); err == nil {
+	if err := c.Download(ctx, target, dir, name); err == nil {
 		t.Fatal("download accepted an existing destination")
 	}
-	if err := c.addAlias(ctx, [4]string{"test", "http://127.0.0.1:1", "other-access", "other-secret"}); err == nil {
+	if err := c.AddAlias(ctx, [4]string{"test", "http://127.0.0.1:1", "other-access", "other-secret"}); err == nil {
 		t.Fatal("addAlias accepted an existing name")
 	}
-	if err := c.addAlias(ctx, [4]string{"new-provider", server.URL, "new-access", "new-secret"}); err != nil {
+	if err := c.AddAlias(ctx, [4]string{"new-provider", server.URL, "new-access", "new-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	aliases, err = c.aliases(ctx)
-	if err != nil || len(aliases) != 2 || aliases[0].name != "new-provider" || aliases[1].name != "test" {
+	aliases, err = c.Aliases(ctx)
+	if err != nil || len(aliases) != 2 || aliases[0].Name != "new-provider" || aliases[1].Name != "test" {
 		t.Fatalf("aliases after save: %+v, %v", aliases, err)
 	}
 }
@@ -137,7 +137,7 @@ func TestDownloadPath(t *testing.T) {
 		{"missing/report.pdf", ""},
 		{"", ""},
 	} {
-		got, err := downloadPath(base, tc.input, "report.pdf")
+		got, err := DownloadPath(base, tc.input, "report.pdf")
 		if got != tc.want || (err != nil) != (tc.want == "") {
 			t.Errorf("downloadPath(%q) = %q, %v; want %q", tc.input, got, err, tc.want)
 		}

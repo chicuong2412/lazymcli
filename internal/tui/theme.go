@@ -1,9 +1,13 @@
-package main
+package tui
 
 import (
 	"image/color"
+	"slices"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"lazymcli/internal/config"
 )
 
 type theme struct {
@@ -25,6 +29,16 @@ var themes = [...]theme{
 	newTheme("Gruvbox", "#3c3836", "#fe8019", "#ebdbb2", "#a89984", "#b8bb26", "#665c54", "#83a598", "#282828"),
 	newTheme("Dracula", "#44475a", "#ff79c6", "#f8f8f2", "#bfbfbf", "#50fa7b", "#6272a4", "#bd93f9", "#282a36").withCanvas("#282a36", "#f8f8f2"),
 	newTheme("Tokyo Night", "#1a1b26", "#7aa2f7", "#c0caf5", "#a9b1d6", "#7dcfff", "#565f89", "#3d59a1", "#c0caf5").withCanvas("#16161e", "#c0caf5"),
+}
+
+func (t theme) configName() string {
+	return strings.ToLower(strings.ReplaceAll(t.name, " ", "-"))
+}
+
+func FindTheme(name string) int {
+	return slices.IndexFunc(themes[:], func(t theme) bool {
+		return strings.EqualFold(t.configName(), name)
+	})
 }
 
 func (t theme) withCanvas(background, foreground string) theme {
@@ -49,6 +63,10 @@ func (m *browser) themeKey(key string) {
 	case "enter":
 		m.theme = m.themeCursor
 		m.choosingTheme = false
+		m.status = "Theme saved"
+		if err := config.SaveTheme(themes[m.theme].configName()); err != nil {
+			m.status = "Could not save theme: " + printable(err.Error())
+		}
 	case "esc", "t", "h", "left":
 		m.choosingTheme = false
 	}

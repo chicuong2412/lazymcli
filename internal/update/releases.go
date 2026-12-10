@@ -1,4 +1,4 @@
-package main
+package update
 
 import (
 	"cmp"
@@ -6,80 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	"go.yaml.in/yaml/v3"
 )
-
-type updateResult struct {
-	notice string
-	manual bool
-}
-
-func (m *browser) checkUpdates(manual bool) tea.Cmd {
-	if manual {
-		m.status = ""
-		m.updateNotice = "Checking for updates…"
-	}
-	if m.checkingUpdates {
-		m.pendingUpdateCheck = manual
-		return nil
-	}
-	m.checkingUpdates = true
-	ctx, maxAge, install := m.ctx, m.updates.CacheMaxAge, m.updates.Mode == "auto"
-	if manual {
-		maxAge, install = 0, false
-	}
-	return func() tea.Msg {
-		notice, err := githubReleases.update(ctx, install, maxAge)
-		if err != nil && (manual || install) {
-			notice = printable(err.Error())
-		}
-		return updateResult{notice: notice, manual: manual}
-	}
-}
-
-type updateSettings struct {
-	Mode        string        `yaml:"mode"`
-	CacheMaxAge time.Duration `yaml:"cacheMaxAge"`
-}
-
-func loadUpdateSettings() (updateSettings, error) {
-	config := struct {
-		Updates updateSettings `yaml:"updates"`
-	}{Updates: updateSettings{Mode: "notify", CacheMaxAge: time.Hour}}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return updateSettings{}, err
-	}
-	f, err := os.Open(filepath.Join(dir, "lazymcli", "config.yaml"))
-	if errors.Is(err, os.ErrNotExist) {
-		return config.Updates, nil
-	}
-	if err != nil {
-		return updateSettings{}, err
-	}
-	defer f.Close()
-	decoder := yaml.NewDecoder(f)
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&config); err != nil && !errors.Is(err, io.EOF) {
-		return updateSettings{}, err
-	}
-	if config.Updates.Mode != "off" && config.Updates.Mode != "notify" && config.Updates.Mode != "auto" {
-		return updateSettings{}, errors.New("updates.mode must be off, notify, or auto")
-	}
-	if config.Updates.CacheMaxAge <= 0 {
-		return updateSettings{}, errors.New("updates.cacheMaxAge must be a positive duration")
-	}
-	return config.Updates, nil
-}
 
 type releaseSource struct {
 	base string
@@ -97,6 +30,14 @@ var githubReleases = releaseSource{
 }
 
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+func IsRelease(version string) bool {
+	return releaseTag.MatchString(version)
+}
+
+func Check(ctx context.Context, version string, install bool, cacheMaxAge time.Duration) (string, error) {
+	return githubReleases.check(ctx, version, install, cacheMaxAge)
+}
 
 func newerRelease(latest, current string) bool {
 	currentParts := strings.Split(current[1:], ".")
@@ -174,12 +115,12 @@ func (r releaseSource) request(ctx context.Context, method, url string) (*http.R
 	return resp, nil
 }
 
-func (r releaseSource) update(ctx context.Context, install bool, cacheMaxAge time.Duration) (string, error) {
+func (r releaseSource) check(ctx context.Context, version string, install bool, cacheMaxAge time.Duration) (string, error) {
 	tag, err := r.latest(ctx, cacheMaxAge)
 	if err != nil {
 		return "", fmt.Errorf("update check failed: %w", err)
 	}
-	if !releaseTag.MatchString(version) {
+	if !IsRelease(version) {
 		return "Latest release: " + tag + " (development build; rebuild from source)", nil
 	}
 	if !newerRelease(tag, version) {
