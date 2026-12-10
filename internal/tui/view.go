@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"lazymcli/internal/mcli"
 )
 
 func (m *browser) compact() bool { return m.width < 36 || m.height < 12 }
@@ -31,10 +33,10 @@ func (m *browser) View() tea.View {
 	view.BackgroundColor, view.ForegroundColor = t.canvasBG, t.canvasFG
 
 	title, breadcrumb := "Aliases", "MinIO connections"
-	if m.loc.alias != "" {
-		title, breadcrumb = "Buckets", printable(strings.TrimSuffix(m.loc.target(), "/"))
+	if m.loc.Alias != "" {
+		title, breadcrumb = "Buckets", printable(strings.TrimSuffix(m.loc.Target(), "/"))
 	}
-	if m.loc.bucket != "" {
+	if m.loc.Bucket != "" {
 		title = "Objects"
 	}
 	if m.pattern != "" {
@@ -91,7 +93,7 @@ func (m *browser) View() tea.View {
 		columns = "  LOCAL FOLDERS"
 	} else if m.details != nil {
 		columns = "  OBJECT DETAILS"
-	} else if m.loc.bucket != "" {
+	} else if m.loc.Bucket != "" {
 		columns = nameAndSize("      NAME", "SIZE", inner)
 	}
 	card = append(card, row(t.muted.Styled(fill(columns, inner))))
@@ -141,7 +143,7 @@ func (m *browser) listStart(count, selected, offset int) int {
 	return min(max(0, start), max(0, count-rows))
 }
 
-func (m *browser) visibleEntries() ([]entry, *int, *int) {
+func (m *browser) visibleEntries() ([]mcli.Entry, *int, *int) {
 	if m.picker != nil {
 		return m.picker.folders, &m.picker.selected, &m.picker.offset
 	}
@@ -183,25 +185,25 @@ func (m *browser) body(width int) ([]string, string) {
 		}
 		e := entries[i]
 		style, marker := t.text, "  "
-		if e.folder {
+		if e.Folder {
 			style = t.folder
 		}
 		if i == *selected {
 			style, marker = t.selected, "▸ "
 		}
 		var checkbox string
-		if m.loc.bucket != "" && m.picker == nil {
+		if m.loc.Bucket != "" && m.picker == nil {
 			checkbox = "    "
-			if !e.folder {
+			if !e.Folder {
 				checkbox = "[ ] "
-				if m.marked[e.target] {
+				if m.marked[e.Target] {
 					checkbox = "[✓] "
 				}
 			}
 		}
-		name := marker + checkbox + printable(e.name)
-		if !e.folder && width >= 24 {
-			name = nameAndSize(name, sizeLabel(e.size), width)
+		name := marker + checkbox + printable(e.Name)
+		if !e.Folder && width >= 24 {
+			name = nameAndSize(name, sizeLabel(e.Size), width)
 		}
 		lines = append(lines, style.Styled(fill(name, width)))
 	}
@@ -220,7 +222,7 @@ func (m *browser) body(width int) ([]string, string) {
 	}
 	if m.filter != "" {
 		matches := count
-		if m.loc.alias != "" {
+		if m.loc.Alias != "" {
 			matches-- // Exclude parent row.
 		}
 		summary := fmt.Sprintf("%d matches · Filter: %s", max(0, matches), m.filter)
@@ -239,7 +241,7 @@ func (m *browser) body(width int) ([]string, string) {
 	if rangeLabel != "" {
 		return lines, rangeLabel
 	}
-	if m.loc.alias != "" {
+	if m.loc.Alias != "" {
 		count = max(0, count-1) // Exclude the parent row.
 	}
 	if count == 0 {
@@ -398,9 +400,9 @@ func (m *browser) shortcuts() []shortcut {
 			actions = append(actions, shortcut{"n Save As", "n"})
 		}
 		return actions
-	case m.loc.bucket != "":
+	case m.loc.Bucket != "":
 		return []shortcut{{"d Download", "d"}, {"a All/None", "a"}, back, {"Enter Open", "enter"}, {"/ Search", "/"}, {"r Refresh", "r"}, {"q Quit", "q"}}
-	case m.loc.alias == "":
+	case m.loc.Alias == "":
 		update := shortcut{updateKey + " " + updateLabel, updateKey}
 		if m.filter != "" {
 			return []shortcut{{"a Add Provider", "a"}, update, back, {"r Refresh", "r"}, {"q Quit", "q"}}
@@ -514,7 +516,7 @@ func (m *browser) click(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	*selected, *offset = i, start
-	if m.picker == nil && m.loc.bucket != "" && !entries[i].folder {
+	if m.picker == nil && m.loc.Bucket != "" && !entries[i].Folder {
 		if mouse.X >= x+2 && mouse.X < x+5 {
 			return m.key("space", "")
 		}

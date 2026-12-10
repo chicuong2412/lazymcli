@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"slices"
@@ -35,10 +35,10 @@ func (m *browser) openHelp() {
 			bindings = append(bindings, shortcut{"Open folder", "l / Enter"}, shortcut{"Parent folder", "h / ←"})
 		default:
 			bindings = append(bindings, shortcut{"Filter current list", "f"}, shortcut{"Open selection", "l / → / Enter"})
-			if m.loc.alias != "" {
+			if m.loc.Alias != "" {
 				bindings = append(bindings, shortcut{"Go back", "h / ←"})
 			}
-			if m.loc.bucket != "" {
+			if m.loc.Bucket != "" {
 				bindings = append(bindings, shortcut{"Mark object", "Space"}, shortcut{"Copy object path", "y"})
 			}
 		}

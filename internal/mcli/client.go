@@ -1,4 +1,4 @@
-package main
+package mcli
 
 import (
 	"context"
@@ -15,31 +15,37 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
-type location struct {
-	alias, bucket, prefix string
+type Location struct {
+	Alias, Bucket, Prefix string
 }
 
-func (l location) target() string {
-	if l.bucket == "" {
-		return l.alias + "/"
+func (l Location) Target() string {
+	if l.Bucket == "" {
+		return l.Alias + "/"
 	}
-	return l.alias + "/" + l.bucket + "/" + l.prefix
+	return l.Alias + "/" + l.Bucket + "/" + l.Prefix
 }
 
-type entry struct {
-	name, target string
-	folder       bool
-	size         int64
+type Entry struct {
+	Name, Target string
+	Folder       bool
+	Size         int64
 }
 
-type client struct {
+type Client struct {
 	binary, workdir string
 	env             []string
 }
 
-func (c client) command(ctx context.Context, args ...string) *exec.Cmd {
+func NewClient(binary, workdir string, env []string) Client {
+	return Client{binary: binary, workdir: workdir, env: env}
+}
+
+func (c Client) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, c.binary, append([]string{"--quiet", "--no-color", "--disable-pager"}, args...)...)
 	cmd.Dir = c.workdir
 	cmd.Env = c.env
@@ -50,6 +56,9 @@ var (
 	aliasName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 	bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 )
+
+func ValidAlias(name string) bool  { return aliasName.MatchString(name) }
+func ValidBucket(name string) bool { return bucketName.MatchString(name) }
 
 func remoteKey(key string) bool {
 	if key == "" || strings.ContainsRune(key, 0) || runtime.GOOS == "windows" && strings.Contains(key, `\`) {
@@ -63,7 +72,7 @@ func remoteKey(key string) bool {
 	return true
 }
 
-func readJSON[T any](ctx context.Context, c client, args ...string) ([]T, error) {
+func readJSON[T any](ctx context.Context, c Client, args ...string) ([]T, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := c.command(ctx, append([]string{"--json"}, args...)...)
@@ -108,7 +117,7 @@ func commandError(action string) error {
 
 type aliasRecord struct{ Status, Alias, URL string }
 
-func (c client) aliasRecords(ctx context.Context) ([]aliasRecord, error) {
+func (c Client) aliasRecords(ctx context.Context) ([]aliasRecord, error) {
 	records, err := readJSON[aliasRecord](ctx, c, "alias", "list")
 	if err != nil {
 		return nil, err
@@ -121,22 +130,22 @@ func (c client) aliasRecords(ctx context.Context) ([]aliasRecord, error) {
 	return records, nil
 }
 
-func (c client) aliases(ctx context.Context) ([]entry, error) {
+func (c Client) Aliases(ctx context.Context) ([]Entry, error) {
 	records, err := c.aliasRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var entries []entry
+	var entries []Entry
 	seen := make(map[string]bool)
 	for _, record := range records {
 		u, err := url.Parse(record.URL)
-		if err != nil || !validEndpointHost(u) || !aliasName.MatchString(record.Alias) || seen[record.Alias] {
+		if err != nil || !validEndpointHost(u) || !ValidAlias(record.Alias) || seen[record.Alias] {
 			continue
 		}
 		seen[record.Alias] = true
-		entries = append(entries, entry{name: record.Alias, folder: true})
+		entries = append(entries, Entry{Name: record.Alias, Folder: true})
 	}
-	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.name, b.name) })
+	slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 	return entries, nil
 }
 
@@ -144,8 +153,29 @@ func validEndpointHost(u *url.URL) bool {
 	return u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil
 }
 
-func (c client) addAlias(ctx context.Context, fields [4]string) error {
-	if _, err := validateProvider(fields); err != nil {
+// ValidateProvider returns the index of the invalid field if validation fails.
+func ValidateProvider(fields [4]string) (int, error) {
+	if !ValidAlias(fields[0]) {
+		return 0, errors.New("alias must start with a letter; use letters, digits, - or _")
+	}
+	endpoint := fields[1]
+	u, err := url.Parse(endpoint)
+	if err != nil || !validEndpointHost(u) || u.ForceQuery || u.RawQuery != "" ||
+		strings.ContainsRune(endpoint, '#') || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
+		return 1, errors.New("enter an HTTP(S) endpoint without credentials, bucket path, query or fragment")
+	}
+	for i := 2; i < len(fields); i++ {
+		key := fields[i]
+		if strings.TrimSpace(key) == "" || len(key) > 2048 || !utf8.ValidString(key) ||
+			strings.ContainsFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return i, errors.New("enter a non-empty access key and secret key")
+		}
+	}
+	return 0, nil
+}
+
+func (c Client) AddAlias(ctx context.Context, fields [4]string) error {
+	if _, err := ValidateProvider(fields); err != nil {
 		return err
 	}
 	name, endpoint, accessKey, secretKey := fields[0], fields[1], fields[2], fields[3]
@@ -179,12 +209,12 @@ func (c client) addAlias(ctx context.Context, fields [4]string) error {
 	return nil
 }
 
-func (c client) list(ctx context.Context, l location, pattern string) ([]entry, error) {
+func (c Client) List(ctx context.Context, l Location, pattern string) ([]Entry, error) {
 	type object struct {
 		Status, Type, Key string
 		Size              int64
 	}
-	target := l.target()
+	target := l.Target()
 	action := "ls"
 	args := []string{"ls", "--", target}
 	if pattern != "" {
@@ -195,7 +225,7 @@ func (c client) list(ctx context.Context, l location, pattern string) ([]entry, 
 	if err != nil {
 		return nil, err
 	}
-	var entries []entry
+	var entries []Entry
 	for _, record := range records {
 		if record.Status != "success" {
 			return nil, commandError(action)
@@ -212,47 +242,47 @@ func (c client) list(ctx context.Context, l location, pattern string) ([]entry, 
 			continue
 		}
 		folder := record.Type == "folder"
-		if l.bucket == "" && (!folder || !bucketName.MatchString(strings.TrimSuffix(key, "/"))) {
+		if l.Bucket == "" && (!folder || !ValidBucket(strings.TrimSuffix(key, "/"))) {
 			continue
 		}
-		entries = append(entries, entry{name: key, target: target + key, size: record.Size, folder: folder})
+		entries = append(entries, Entry{Name: key, Target: target + key, Size: record.Size, Folder: folder})
 	}
-	slices.SortStableFunc(entries, func(a, b entry) int {
-		if a.folder != b.folder {
-			if a.folder {
+	slices.SortStableFunc(entries, func(a, b Entry) int {
+		if a.Folder != b.Folder {
+			if a.Folder {
 				return -1
 			}
 			return 1
 		}
-		return strings.Compare(a.name, b.name)
+		return strings.Compare(a.Name, b.Name)
 	})
 	return entries, nil
 }
 
-type objectStat struct {
+type ObjectStat struct {
 	Status, Type, ETag, VersionID string
 	Size                          int64
 	LastModified                  time.Time
 	Metadata                      map[string]string
 }
 
-func (c client) stat(ctx context.Context, target string) (objectStat, error) {
-	records, err := readJSON[objectStat](ctx, c, "stat", "--no-list", "--", target)
+func (c Client) Stat(ctx context.Context, target string) (ObjectStat, error) {
+	records, err := readJSON[ObjectStat](ctx, c, "stat", "--no-list", "--", target)
 	if err != nil {
-		return objectStat{}, err
+		return ObjectStat{}, err
 	}
 	if len(records) != 1 || records[0].Status != "success" || records[0].Type != "file" {
-		return objectStat{}, commandError("stat")
+		return ObjectStat{}, commandError("stat")
 	}
 	return records[0], nil
 }
 
-func localName(name string) bool {
+func LocalName(name string) bool {
 	return filepath.IsLocal(name) && filepath.Base(name) == name && name != "." &&
 		!strings.ContainsAny(name, "/\\\x00")
 }
 
-func resolveLocalPath(base, input string) (string, error) {
+func ResolveLocalPath(base, input string) (string, error) {
 	if input == "" || strings.ContainsRune(input, 0) {
 		return "", errors.New("enter a local file or folder path")
 	}
@@ -273,14 +303,14 @@ func resolveLocalPath(base, input string) (string, error) {
 	return destination, nil
 }
 
-func downloadPath(base, input, name string) (string, error) {
-	destination, err := resolveLocalPath(base, input)
+func DownloadPath(base, input, name string) (string, error) {
+	destination, err := ResolveLocalPath(base, input)
 	if err != nil {
 		return "", err
 	}
 	info, err := os.Stat(destination)
 	if err == nil && info.IsDir() {
-		if !localName(name) {
+		if !LocalName(name) {
 			return "", errors.New("enter a full destination path with a valid filename")
 		}
 		return filepath.Join(destination, name), nil
@@ -288,7 +318,7 @@ func downloadPath(base, input, name string) (string, error) {
 	if os.IsPathSeparator(input[len(input)-1]) {
 		return "", errors.New("destination folder must already exist")
 	}
-	if !localName(filepath.Base(input)) {
+	if !LocalName(filepath.Base(input)) {
 		return "", errors.New("enter a valid destination filename")
 	}
 	if parent, err := os.Stat(filepath.Dir(destination)); err != nil || !parent.IsDir() {
@@ -297,8 +327,8 @@ func downloadPath(base, input, name string) (string, error) {
 	return destination, nil
 }
 
-func (c client) download(ctx context.Context, target, directory, name string) error {
-	if !localName(name) {
+func (c Client) Download(ctx context.Context, target, directory, name string) error {
+	if !LocalName(name) {
 		return errors.New("enter a single local filename")
 	}
 	destination := filepath.Join(directory, name)

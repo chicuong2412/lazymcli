@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -12,14 +12,18 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+
+	"lazymcli/internal/config"
+	"lazymcli/internal/mcli"
+	"lazymcli/internal/update"
 )
 
 type browser struct {
 	ctx              context.Context
-	client           client
-	start, loc       location
+	client           mcli.Client
+	start, loc       mcli.Location
 	downloadDir      string
-	entries          []entry
+	entries          []mcli.Entry
 	selected, offset int
 	pendingG         bool
 	marked           map[string]bool
@@ -31,7 +35,7 @@ type browser struct {
 	width, height    int
 	pattern          string
 	filter           string
-	filtered         []entry
+	filtered         []mcli.Entry
 	prompt, input    string
 	details          []string
 	detailOffset     int
@@ -44,14 +48,16 @@ type browser struct {
 	helpFilter    string
 	filteringHelp bool
 
-	updates            updateSettings
+	version            string
+	releaseCheck       releaseCheck
+	updates            config.UpdateSettings
 	updateNotice       string
 	checkingUpdates    bool
 	pendingUpdateCheck bool
 }
 
 type result struct {
-	entries       []entry
+	entries       []mcli.Entry
 	details       []string
 	folder        *folderListing
 	saved         []string
@@ -61,15 +67,33 @@ type result struct {
 	err           error
 }
 
-func runBrowser(ctx context.Context, client client, start location, downloadDir string, theme int) error {
+func Run(ctx context.Context, client mcli.Client, start mcli.Location, downloadDir string, themeOverride int, version string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := &browser{ctx: ctx, client: client, start: start, downloadDir: downloadDir, theme: theme}
-	settings, err := loadUpdateSettings()
-	if err != nil {
-		m.updateNotice = "Update config: " + printable(err.Error())
+	m := &browser{
+		ctx: ctx, client: client, start: start, downloadDir: downloadDir,
+		version: version, releaseCheck: update.Check,
 	}
-	m.updates = settings
+	settings, err := config.Load()
+	if err != nil {
+		m.updateNotice = "Config: " + printable(err.Error())
+	} else {
+		if err := settings.Updates.Validate(); err != nil {
+			m.updateNotice = "Update config: " + printable(err.Error())
+		} else {
+			m.updates = settings.Updates
+		}
+		if themeOverride < 0 {
+			if index := FindTheme(settings.Theme); index >= 0 {
+				m.theme = index
+			} else {
+				m.updateNotice = "Config: invalid theme: " + printable(settings.Theme)
+			}
+		}
+	}
+	if themeOverride >= 0 {
+		m.theme = themeOverride
+	}
 	if _, err := tea.NewProgram(m, tea.WithContext(ctx)).Run(); err != nil {
 		return errors.New("could not run terminal browser")
 	}
@@ -78,7 +102,7 @@ func runBrowser(ctx context.Context, client client, start location, downloadDir 
 
 func (m *browser) Init() tea.Cmd {
 	reload := m.reload()
-	if m.updates.Mode == "off" || m.updates.Mode == "" || !releaseTag.MatchString(version) {
+	if m.updates.Mode == "off" || m.updates.Mode == "" || !update.IsRelease(m.version) {
 		return reload
 	}
 	return tea.Batch(reload, m.checkUpdates(false))
@@ -94,16 +118,16 @@ func (m *browser) reload() tea.Cmd {
 	m.entries = nil
 	m.marked = nil
 	c, loc, pattern := m.client, m.loc, m.pattern
-	if loc.alias != "" {
-		m.entries = []entry{{name: "../", folder: true}}
+	if loc.Alias != "" {
+		m.entries = []mcli.Entry{{Name: "../", Folder: true}}
 	}
 	m.applyFilter(m.filter)
 	return m.run("Loading…", func(ctx context.Context) result {
-		if loc.alias == "" {
-			entries, err := c.aliases(ctx)
+		if loc.Alias == "" {
+			entries, err := c.Aliases(ctx)
 			return result{entries: entries, err: err}
 		}
-		entries, err := c.list(ctx, loc, pattern)
+		entries, err := c.List(ctx, loc, pattern)
 		return result{entries: entries, err: err}
 	})
 }
@@ -112,13 +136,13 @@ func (m *browser) back() tea.Cmd {
 	switch {
 	case m.pattern != "":
 		m.pattern = ""
-	case m.loc.prefix != "":
-		prefix := strings.TrimSuffix(m.loc.prefix, "/")
-		m.loc.prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
-	case m.loc.bucket != "":
-		m.loc.bucket = ""
-	case m.loc.alias != "":
-		m.loc.alias = ""
+	case m.loc.Prefix != "":
+		prefix := strings.TrimSuffix(m.loc.Prefix, "/")
+		m.loc.Prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
+	case m.loc.Bucket != "":
+		m.loc.Bucket = ""
+	case m.loc.Alias != "":
+		m.loc.Alias = ""
 	default:
 		return nil
 	}
@@ -126,25 +150,25 @@ func (m *browser) back() tea.Cmd {
 	return m.reload()
 }
 
-func (m *browser) open(e entry) tea.Cmd {
+func (m *browser) open(e mcli.Entry) tea.Cmd {
 	switch {
-	case m.loc.alias == "":
-		m.loc.alias = e.name
-	case e.target == "":
+	case m.loc.Alias == "":
+		m.loc.Alias = e.Name
+	case e.Target == "":
 		return m.back()
-	case m.loc.bucket == "":
-		m.loc.bucket = strings.TrimSuffix(e.name, "/")
-	case e.folder:
-		m.loc.prefix += strings.TrimSuffix(e.name, "/") + "/"
+	case m.loc.Bucket == "":
+		m.loc.Bucket = strings.TrimSuffix(e.Name, "/")
+	case e.Folder:
+		m.loc.Prefix += strings.TrimSuffix(e.Name, "/") + "/"
 	default:
 		c := m.client
 		return m.run("Fetching metadata…", func(ctx context.Context) result {
-			stat, err := c.stat(ctx, e.target)
+			stat, err := c.Stat(ctx, e.Target)
 			if err != nil {
 				return result{err: err}
 			}
 			details := []string{
-				"Object: " + printable(e.name),
+				"Object: " + printable(e.Name),
 				"Size: " + sizeLabel(stat.Size),
 				"Modified: " + stat.LastModified.Format("2006-01-02 15:04:05 MST"),
 				"ETag: " + printable(stat.ETag),
@@ -193,7 +217,7 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.status = msg.err.Error()
-			m.start = location{}
+			m.start = mcli.Location{}
 			return m, nil
 		}
 		if msg.providerSaved {
@@ -216,11 +240,11 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.details != nil {
 			m.details, m.detailOffset = msg.details, 0
 		}
-		if m.start.alias != "" {
+		if m.start.Alias != "" {
 			start := m.start
-			m.start = location{}
+			m.start = mcli.Location{}
 			for _, e := range msg.entries {
-				if e.name == start.alias {
+				if e.Name == start.Alias {
 					m.loc = start
 					return m, m.reload()
 				}
@@ -370,7 +394,7 @@ func (m *browser) key(k, text string) tea.Cmd {
 			return m.open(entries[m.selected])
 		}
 	case "/":
-		if m.loc.bucket != "" {
+		if m.loc.Bucket != "" {
 			m.prompt, m.input = "search", m.pattern
 		}
 	case "f":
@@ -380,8 +404,8 @@ func (m *browser) key(k, text string) tea.Cmd {
 	case "d":
 		return m.pickFolder()
 	case "space":
-		if len(entries) != 0 && !entries[m.selected].folder {
-			target := entries[m.selected].target
+		if len(entries) != 0 && !entries[m.selected].Folder {
+			target := entries[m.selected].Target
 			if m.marked == nil {
 				m.marked = make(map[string]bool)
 			}
@@ -393,22 +417,22 @@ func (m *browser) key(k, text string) tea.Cmd {
 			m.status = ""
 		}
 	case "a":
-		if m.loc.alias == "" {
+		if m.loc.Alias == "" {
 			m.provider, m.status = &providerForm{}, ""
 			return nil
 		}
-		mark := slices.ContainsFunc(entries, func(e entry) bool { return !e.folder && !m.marked[e.target] })
+		mark := slices.ContainsFunc(entries, func(e mcli.Entry) bool { return !e.Folder && !m.marked[e.Target] })
 		if m.marked == nil {
 			m.marked = make(map[string]bool)
 		}
 		for _, e := range entries {
-			if e.folder {
+			if e.Folder {
 				continue
 			}
 			if mark {
-				m.marked[e.target] = true
+				m.marked[e.Target] = true
 			} else {
-				delete(m.marked, e.target)
+				delete(m.marked, e.Target)
 			}
 		}
 		m.status = ""
@@ -469,14 +493,14 @@ func (m *browser) applyFilter(query string) {
 	if query == "" {
 		return
 	}
-	m.filtered = []entry{}
+	m.filtered = []mcli.Entry{}
 	query = strings.ToLower(query)
 	for _, e := range m.entries {
-		if e.name == "../" || strings.Contains(strings.ToLower(e.name), query) {
+		if e.Name == "../" || strings.Contains(strings.ToLower(e.Name), query) {
 			m.filtered = append(m.filtered, e)
 		}
 	}
-	if len(m.filtered) > 1 && m.filtered[0].name == "../" {
+	if len(m.filtered) > 1 && m.filtered[0].Name == "../" {
 		m.selected = 1
 	}
 }
@@ -510,7 +534,7 @@ func (m *browser) promptKey(key, text string) tea.Cmd {
 			return m.reload()
 		}
 		if prompt == "folder" {
-			dir, err := resolveLocalPath(m.picker.dir, input)
+			dir, err := mcli.ResolveLocalPath(m.picker.dir, input)
 			if err != nil {
 				m.status = err.Error()
 				return nil
@@ -518,7 +542,7 @@ func (m *browser) promptKey(key, text string) tea.Cmd {
 			return m.loadFolder(dir)
 		}
 		p := m.picker
-		destination, err := downloadPath(p.dir, input, path.Base(p.files[0].name))
+		destination, err := mcli.DownloadPath(p.dir, input, path.Base(p.files[0].Name))
 		if err != nil {
 			m.status = err.Error()
 			return nil

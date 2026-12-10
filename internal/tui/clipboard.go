@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -12,11 +12,11 @@ import (
 
 func (m *browser) copyObjectPath() tea.Cmd {
 	entries, selected, _ := m.visibleEntries()
-	if m.loc.bucket == "" || len(entries) == 0 || entries[*selected].folder {
+	if m.loc.Bucket == "" || len(entries) == 0 || entries[*selected].Folder {
 		m.status = "Select an object to copy its path"
 		return nil
 	}
-	target := entries[*selected].target
+	target := entries[*selected].Target
 	if os.Getenv("WAYLAND_DISPLAY") != "" && os.Getenv("SSH_CONNECTION") == "" {
 		if binary, err := exec.LookPath("wl-copy"); err == nil {
 			return m.run("Copying object path…", func(ctx context.Context) result {

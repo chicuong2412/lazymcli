@@ -17,9 +17,10 @@ Install the official `mcli` binary separately and put both binaries on `PATH`. U
 - `lazymcli update` upgrades standalone Linux releases installed at `~/.local/bin/lazymcli`. It verifies the release archive's SHA-256 checksum before replacing the binary. Other installations show upgrade guidance. You can also rerun the installer to upgrade.
 - `lazymcli update check` always fetches the latest GitHub release. In the TUI, click **U Check for Updates** on the Aliases screen (**U Check** in compact mode), or press uppercase `U` while browsing. These checks report availability without installing anything.
 
-Configure startup checks in `~/.config/lazymcli/config.yaml` (or `$XDG_CONFIG_HOME/lazymcli/config.yaml`):
+Configure the theme and startup checks in `~/.config/lazymcli/config.yaml` (or `$XDG_CONFIG_HOME/lazymcli/config.yaml`):
 
 ```yaml
+theme: default
 updates:
   mode: notify
   cacheMaxAge: 1h
@@ -40,6 +41,8 @@ go build .
 ./lazymcli prod-reader/uploads  # Open a bucket without listing all buckets
 ./lazymcli --version
 ```
+
+`main.go` is the entry point, `cmd/` handles CLI arguments, and `internal/` contains the TUI, `mcli` client, YAML config, and release updater.
 
 | Key | Action |
 | --- | --- |
@@ -69,7 +72,7 @@ The browser honors `MC_CONFIG_DIR` and existing `MC_HOST_*` aliases. It delegate
 
 Vim scrolling works in browser lists, object metadata, and the folder picker. In text fields, `Ctrl+U` clears input.
 
-Press `t` or click **Theme** to open the theme picker over the browser. Use `↑` / `↓` or `j` / `k` to preview, then `Enter` to apply or `Esc` to cancel. Clicking a theme applies it immediately. Theme changes last for the current session; use `lazymcli --theme tokyo-night` to pick a startup theme. Dracula and Tokyo Night set a full-screen background. Default and Gruvbox use your terminal background outside the panel.
+Press `t` or click **Theme** to open the theme picker over the browser. Use `↑` / `↓` or `j` / `k` to preview, then `Enter` to apply or `Esc` to cancel. Clicking a theme also applies it. The selected theme is saved in `config.yaml` and restored when you reopen lazymcli. Use `lazymcli --theme tokyo-night` to override the saved theme for one launch. Dracula and Tokyo Night set a full-screen background. Default and Gruvbox use your terminal background outside the panel.
 
 `f` matches names case-insensitively in loaded aliases, buckets, objects, or search results. Press `Enter` to keep the filter or `Esc` to cancel editing. After applying a filter, `Esc` clears it. Marks survive filtering; downloads include all marked objects, including ones hidden by the filter.
 
