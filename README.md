@@ -8,9 +8,22 @@ Read-only MinIO terminal browser. Go and Bubble Tea handle the UI; the official 
 curl -fsSL https://github.com/chicuong2412/lazymcli/releases/latest/download/install.sh | sh
 ```
 
-The command requires `install.sh` in the latest [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest). It detects x86-64 or ARM64, checks the archive's SHA-256 checksum, and installs `lazymcli` to `~/.local/bin` without `sudo`. If needed, it adds `~/.local/bin` to your shell's startup configuration. Open a new terminal for the PATH change to take effect.
+The installer detects x86-64 or ARM64, verifies the release archive, and installs `lazymcli` to `~/.local/bin`. It reuses an existing MinIO Client (`mcli` or `minio-client`). If one is missing, it tries to install `minio-client` with APT on Debian/Ubuntu or pacman on Arch Linux; this step may prompt for `sudo`. If the package is unavailable or the command fails, the installer downloads a verified `mcli` to `~/.local/bin` without needing admin access.
 
-Install the official `mcli` binary separately and put both binaries on `PATH`. Use a dedicated read-only service account for each alias.
+The installer adds `~/.local/bin` to your shell's startup configuration if needed. Open a new terminal for the PATH change to take effect.
+
+## Install on Windows
+
+From PowerShell:
+
+```powershell
+Invoke-WebRequest -Uri 'https://github.com/chicuong2412/lazymcli/releases/latest/download/install.ps1' -OutFile "$env:TEMP\lazymcli-install.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\lazymcli-install.ps1"
+```
+
+The installer checks the release archive and installs `lazymcli.exe` and, if needed, `mcli.exe` to `%LOCALAPPDATA%\lazymcli\bin`. It adds that folder to your user PATH without administrator rights. Open a new terminal and run `lazymcli`. On ARM64, the bundled download of MinIO Client requires Windows 11 for x64 emulation.
+
+Both installers are published with the [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest). Use a dedicated read-only service account for each alias.
 
 ## Updates
 
@@ -32,7 +45,7 @@ updates:
 
 ## Build from source
 
-Install Go 1.26+.
+Install Go 1.26+ and put the MinIO Client on `PATH`.
 
 ```sh
 go build .

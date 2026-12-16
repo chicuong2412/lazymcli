@@ -73,41 +73,61 @@ func remoteKey(key string) bool {
 }
 
 func readJSON[T any](ctx context.Context, c Client, args ...string) ([]T, error) {
+	var records []T
+	err := scanJSON(ctx, c, 32<<20, func(record T) error {
+		records = append(records, record)
+		return nil
+	}, args...)
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func scanJSON[T any](ctx context.Context, c Client, limit int64, visit func(T) error, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := c.command(ctx, append([]string{"--json"}, args...)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
-		return nil, errors.New("could not start mcli")
+		return errors.New("could not start mcli")
 	}
 
-	// ponytail: cap buffered results; use incremental rendering for larger listings.
-	output := &io.LimitedReader{R: stdout, N: 32 << 20}
+	var output io.Reader = stdout
+	capped := &io.LimitedReader{R: stdout, N: limit}
+	if limit > 0 {
+		output = capped
+	}
 	decoder := json.NewDecoder(output)
-	var records []T
+	var visitErr error
 	for {
 		var record T
 		err = decoder.Decode(&record)
 		if err != nil {
 			break
 		}
-		records = append(records, record)
+		if visitErr = visit(record); visitErr != nil {
+			break
+		}
 	}
-	if output.N == 0 || err != io.EOF {
+	exceeded := limit > 0 && capped.N == 0
+	if exceeded || err != io.EOF {
 		_ = cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
 	switch {
 	case ctx.Err() != nil:
-		return nil, ctx.Err()
-	case output.N == 0:
-		return nil, errors.New("mcli output exceeds 32 MiB; use a narrower prefix")
+		return ctx.Err()
+	case exceeded:
+		return errors.New("mcli output exceeds 32 MiB; use a narrower prefix")
+	case visitErr != nil:
+		return visitErr
 	case err != io.EOF:
-		return nil, fmt.Errorf("mcli %s returned invalid JSON", args[0])
+		return fmt.Errorf("mcli %s returned invalid JSON", args[0])
 	case waitErr != nil:
-		return nil, commandError(args[0])
+		return commandError(args[0])
 	}
-	return records, nil
+	return nil
 }
 
 // mcli diagnostics can contain credentials. Never forward child stderr or error bodies.
@@ -209,11 +229,12 @@ func (c Client) AddAlias(ctx context.Context, fields [4]string) error {
 	return nil
 }
 
+type listRecord struct {
+	Status, Type, Key string
+	Size              int64
+}
+
 func (c Client) List(ctx context.Context, l Location, pattern string) ([]Entry, error) {
-	type object struct {
-		Status, Type, Key string
-		Size              int64
-	}
 	target := l.Target()
 	action := "ls"
 	args := []string{"ls", "--", target}
@@ -221,7 +242,7 @@ func (c Client) List(ctx context.Context, l Location, pattern string) ([]Entry, 
 		action = "find"
 		args = []string{"find", "--name=" + pattern, "--", target}
 	}
-	records, err := readJSON[object](ctx, c, args...)
+	records, err := readJSON[listRecord](ctx, c, args...)
 	if err != nil {
 		return nil, err
 	}

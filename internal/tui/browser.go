@@ -43,6 +43,10 @@ type browser struct {
 	cancel           context.CancelFunc
 	quitting         bool
 
+	folderStats       *mcli.FolderStats
+	cancelFolderStats context.CancelFunc
+	folderStatsFailed bool
+
 	help          []shortcut
 	helpOffset    int
 	helpFilter    string
@@ -58,6 +62,7 @@ type browser struct {
 
 type result struct {
 	entries       []mcli.Entry
+	objectsListed bool
 	details       []string
 	folder        *folderListing
 	saved         []string
@@ -65,6 +70,11 @@ type result struct {
 	clipboard     string
 	status        string
 	err           error
+}
+
+type folderStatsResult struct {
+	ctx   context.Context
+	stats *mcli.FolderStats
 }
 
 func Run(ctx context.Context, client mcli.Client, start mcli.Location, downloadDir string, themeOverride int, version string) error {
@@ -115,6 +125,11 @@ func (m *browser) run(status string, work func(context.Context) result) tea.Cmd 
 }
 
 func (m *browser) reload() tea.Cmd {
+	if m.cancelFolderStats != nil {
+		m.cancelFolderStats()
+		m.cancelFolderStats = nil
+	}
+	m.folderStats, m.folderStatsFailed = nil, false
 	m.entries = nil
 	m.marked = nil
 	c, loc, pattern := m.client, m.loc, m.pattern
@@ -128,8 +143,18 @@ func (m *browser) reload() tea.Cmd {
 			return result{entries: entries, err: err}
 		}
 		entries, err := c.List(ctx, loc, pattern)
-		return result{entries: entries, err: err}
+		return result{entries: entries, objectsListed: loc.Bucket != "" && pattern == "", err: err}
 	})
+}
+
+func (m *browser) loadFolderStats() tea.Cmd {
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.cancelFolderStats = cancel
+	c, loc := m.client, m.loc
+	return func() tea.Msg {
+		stats, _ := c.FolderStats(ctx, loc)
+		return folderStatsResult{ctx: ctx, stats: stats}
+	}
 }
 
 func (m *browser) back() tea.Cmd {
@@ -190,6 +215,12 @@ func (m *browser) open(e mcli.Entry) tea.Cmd {
 
 func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case folderStatsResult:
+		if msg.ctx.Err() == nil {
+			m.cancelFolderStats()
+			m.cancelFolderStats = nil
+			m.folderStats, m.folderStatsFailed = msg.stats, msg.stats == nil
+		}
 	case updateResult:
 		m.checkingUpdates = false
 		m.updateNotice = msg.notice
@@ -250,6 +281,9 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.status = "Requested alias not found"
+		}
+		if msg.objectsListed {
+			return m, m.loadFolderStats()
 		}
 	case tea.PasteMsg:
 		m.pendingG = false

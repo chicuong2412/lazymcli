@@ -47,16 +47,20 @@ jobs:
               test "$(dist/lazymcli --version)" = "lazymcli $GITHUB_REF_NAME"
             fi
             tar -czf "dist/lazymcli_${GITHUB_REF_NAME}_linux_${arch}.tar.gz" -C dist lazymcli
+            GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$GITHUB_REF_NAME" -o dist/lazymcli.exe .
+            (cd dist && zip "lazymcli_${GITHUB_REF_NAME}_windows_${arch}.zip" lazymcli.exe)
           done
           cd dist
-          sha256sum -- ./*.tar.gz > SHA256SUMS
+          sha256sum -- ./*.tar.gz ./*.zip > SHA256SUMS
       - name: Sign build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/*.zip
             install.sh
+            install.ps1
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS install.sh --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS install.sh install.ps1 --verify-tag --generate-notes

@@ -29,8 +29,27 @@ func TestMCLIReadOnly(t *testing.T) {
 		case r.Method == http.MethodHead && r.URL.Path == "/uploads/":
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/uploads/":
-			if r.URL.Query().Get("prefix") == "" && r.URL.Query().Get("delimiter") == "/" {
+			prefix, delimiter := r.URL.Query().Get("prefix"), r.URL.Query().Get("delimiter")
+			if prefix == "" && delimiter == "/" {
 				fmt.Fprint(w, `<ListBucketResult><CommonPrefixes><Prefix>docs/</Prefix></CommonPrefixes></ListBucketResult>`)
+				return
+			}
+			if delimiter == "" && prefix == "docs/" {
+				fmt.Fprint(w, `<ListBucketResult>`)
+				for _, object := range []struct {
+					key  string
+					size int
+				}{
+					{"docs/", 0},
+					{"docs/empty/", 0},
+					{"docs/my report.pdf", len(content)},
+					{"docs/sub/deeper/first.txt", 7},
+					{"docs/sub/deeper/second.txt", 5},
+					{"docs/sub/empty.txt", 0},
+				} {
+					fmt.Fprintf(w, `<Contents><Key>%s</Key><LastModified>%s</LastModified><Size>%d</Size></Contents>`, object.key, date, object.size)
+				}
+				fmt.Fprint(w, `</ListBucketResult>`)
 				return
 			}
 			fmt.Fprintf(w, `<ListBucketResult><Contents><Key>docs/my report.pdf</Key><LastModified>%s</LastModified><Size>%d</Size><ETag>"test"</ETag></Contents></ListBucketResult>`, date, len(content))
@@ -88,6 +107,15 @@ func TestMCLIReadOnly(t *testing.T) {
 		}
 	}
 	const target = "test/uploads/docs/my report.pdf"
+	stats, err := c.FolderStats(ctx, Location{Alias: "test", Bucket: "uploads", Prefix: "docs/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Total != (FolderTotals{Bytes: int64(len(content)) + 12, Files: 4, Folders: 3}) ||
+		stats.Children["sub/"] != (FolderTotals{Bytes: 12, Files: 3, Folders: 1}) ||
+		len(stats.Children) != 2 || stats.Children["empty/"] != (FolderTotals{}) {
+		t.Fatalf("folder stats: %+v", stats)
+	}
 	stat, err := c.Stat(ctx, target)
 	if err != nil || stat.Size != int64(len(content)) {
 		t.Fatalf("stat: %+v, %v", stat, err)
