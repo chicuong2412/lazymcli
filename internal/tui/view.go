@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -67,6 +68,9 @@ func (m *browser) View() tea.View {
 			return view
 		}
 		rows, summary := m.body(m.width)
+		if totals := m.folderSummary(); totals != "" {
+			summary = totals + " · " + summary
+		}
 		lines := append([]string{t.accent.Styled(ansi.Truncate(title+" · READ ONLY", m.width, "…"))}, rows...)
 		lines = append(lines, m.statusLine(m.width, summary), footer)
 		view.SetContent(strings.Join(lines[:min(len(lines), m.height)], "\n"))
@@ -84,7 +88,7 @@ func (m *browser) View() tea.View {
 	card := []string{
 		t.border.Styled("╭─") + t.title.Styled(title) + t.border.Styled(strings.Repeat("─", width-3-ansi.StringWidth(title))+"╮"),
 		row(t.muted.Styled(fill(keepEnd(breadcrumb, inner), inner))),
-		row(t.text.Styled(strings.Repeat(" ", inner))),
+		row(t.muted.Styled(fill(m.folderSummary(), inner))),
 	}
 	columns := "  NAME"
 	if m.provider != nil {
@@ -94,7 +98,11 @@ func (m *browser) View() tea.View {
 	} else if m.details != nil {
 		columns = "  OBJECT DETAILS"
 	} else if m.loc.Bucket != "" {
-		columns = nameAndSize("      NAME", "SIZE", inner)
+		items := ""
+		if m.pattern == "" {
+			items = "ITEMS"
+		}
+		columns = objectColumns("      NAME", items, "SIZE", inner)
 	}
 	card = append(card, row(t.muted.Styled(fill(columns, inner))))
 	for _, line := range rows {
@@ -157,6 +165,23 @@ func (m *browser) textPanel() ([]string, *int) {
 	return m.details, &m.detailOffset
 }
 
+func (m *browser) folderSummary() string {
+	if m.picker != nil || m.details != nil || m.provider != nil || m.choosingTheme {
+		return ""
+	}
+	if m.folderStats != nil {
+		t := m.folderStats.Total
+		return fmt.Sprintf("%s · %d files · %d folders", sizeLabel(t.Bytes), t.Files, t.Folders)
+	}
+	if m.cancelFolderStats != nil {
+		return "Calculating folder totals…"
+	}
+	if m.folderStatsFailed {
+		return "Folder totals unavailable · r to retry"
+	}
+	return ""
+}
+
 func (m *browser) body(width int) ([]string, string) {
 	if m.choosingTheme && m.compact() {
 		return m.themeRows(width, m.rows()), "Enter apply · Esc cancel"
@@ -202,8 +227,24 @@ func (m *browser) body(width int) ([]string, string) {
 			}
 		}
 		name := marker + checkbox + printable(e.Name)
-		if !e.Folder && width >= 24 {
-			name = nameAndSize(name, sizeLabel(e.Size), width)
+		if m.loc.Bucket != "" && m.picker == nil && width >= 24 {
+			var items, size string
+			if m.pattern == "" {
+				items = " "
+			}
+			if !e.Folder {
+				size = sizeLabel(e.Size)
+				if items != "" {
+					items = "1"
+				}
+			} else if e.Target != "" && m.folderStats != nil {
+				folder, ok := m.folderStats.Children[strings.TrimSuffix(e.Name, "/")+"/"]
+				if ok {
+					items = strconv.FormatInt(folder.Files+folder.Folders, 10)
+					size = sizeLabel(folder.Bytes)
+				}
+			}
+			name = objectColumns(name, items, size, width)
 		}
 		lines = append(lines, style.Styled(fill(name, width)))
 	}
@@ -525,9 +566,21 @@ func (m *browser) click(mouse tea.Mouse) tea.Cmd {
 	return m.key("enter", "")
 }
 
-func nameAndSize(name, size string, width int) string {
-	column := max(12, len(size)+2)
-	return fill(name, width-column) + strings.Repeat(" ", column-len(size)) + size
+func objectColumns(name, items, size string, width int) string {
+	sizeWidth := max(12, len(size)+2)
+	itemsWidth := 0
+	if items != "" && width >= 28 {
+		itemsWidth = min(8, width-22)
+		items = ansi.Truncate(items, itemsWidth-1, "…")
+	}
+	return fill(name, width-sizeWidth-itemsWidth) + padLeft(items, itemsWidth) + padLeft(size, sizeWidth)
+}
+
+func padLeft(text string, width int) string {
+	if width == 0 {
+		return ""
+	}
+	return strings.Repeat(" ", width-ansi.StringWidth(text)) + text
 }
 
 func fill(text string, width int) string {

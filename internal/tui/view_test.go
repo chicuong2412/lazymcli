@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -12,6 +13,41 @@ import (
 	"lazymcli/internal/config"
 	"lazymcli/internal/mcli"
 )
+
+func TestFolderStatsView(t *testing.T) {
+	m := browser{
+		ctx: t.Context(), width: 90, height: 20,
+		loc: mcli.Location{Alias: "demo", Bucket: "uploads", Prefix: "reports/"},
+		entries: []mcli.Entry{
+			{Name: "../", Folder: true},
+			{Name: "archive/", Target: "demo/uploads/reports/archive/", Folder: true},
+			{Name: "today.txt", Target: "demo/uploads/reports/today.txt", Size: 4},
+		},
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.cancelFolderStats = cancel
+	stats := &mcli.FolderStats{
+		Total:    mcli.FolderTotals{Bytes: 16, Files: 3, Folders: 2},
+		Children: map[string]mcli.FolderTotals{"archive/": {Bytes: 12, Files: 2, Folders: 1}},
+	}
+	m.Update(folderStatsResult{ctx: ctx, stats: stats})
+	content := ansi.Strip(m.View().Content)
+	if !strings.Contains(content, "16 B · 3 files · 2 folders") || !strings.Contains(content, "ITEMS") {
+		t.Fatalf("missing folder totals or header:\n%s", content)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(content), " "), "archive/ 3 12 B") {
+		t.Fatalf("wrong folder row:\n%s", content)
+	}
+
+	stale, cancelStale := context.WithCancel(m.ctx)
+	m.cancelFolderStats = cancelStale
+	m.back()
+	m.Update(folderStatsResult{ctx: stale, stats: stats})
+	if m.folderStats != nil {
+		t.Fatal("navigation accepted totals from the previous folder")
+	}
+	m.cancel()
+}
 
 func TestBrowserViewFitsTerminal(t *testing.T) {
 	m := browser{loc: mcli.Location{Alias: "test", Bucket: "uploads", Prefix: strings.Repeat("資料/", 40) + "reports/"}}
