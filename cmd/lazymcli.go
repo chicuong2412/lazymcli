@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -67,8 +68,12 @@ func Run(args []string, version string) error {
 		start = mcli.Location{Alias: alias, Bucket: bucket}
 	}
 	binary, err := exec.LookPath("mcli")
+	if errors.Is(err, exec.ErrNotFound) && runtime.GOOS == "linux" {
+		// Debian and Ubuntu package the MinIO executable under this name.
+		binary, err = exec.LookPath("minio-client")
+	}
 	if err != nil || !filepath.IsAbs(binary) {
-		return errors.New("install the official mcli binary on an absolute PATH directory")
+		return errors.New("install the MinIO Client (mcli) in an absolute PATH directory")
 	}
 	downloadDir, err := os.Getwd()
 	if err != nil {

@@ -35,9 +35,64 @@ esac'
     esac
 }
 
+install_binary() {
+    staged=$(mktemp "$bin/.$2.XXXXXX")
+    install -m 0755 "$1" "$staged"
+    mv -fT -- "$staged" "$bin/$2"
+    staged=''
+}
+
+has_minio_client() {
+    [ -x "$bin/mcli" ] || command -v mcli >/dev/null 2>&1 ||
+        command -v minio-client >/dev/null 2>&1
+}
+
+run_package_manager() {
+    if [ "$(id -u)" = 0 ]; then
+        "$@" </dev/null
+    elif ! command -v sudo >/dev/null 2>&1; then
+        return 1
+    elif [ -t 2 ]; then
+        sudo "$@" </dev/null
+    else
+        sudo -n "$@" </dev/null
+    fi
+}
+
+install_minio_client() {
+    if has_minio_client; then
+        return
+    fi
+
+    if command -v pacman >/dev/null 2>&1; then
+        run_package_manager pacman -S --needed --noconfirm minio-client ||
+            echo 'Could not install minio-client with pacman; trying the standalone binary.' >&2
+    elif command -v apt-get >/dev/null 2>&1 && apt-cache show minio-client >/dev/null 2>&1; then
+        run_package_manager apt-get install -y minio-client ||
+            echo 'Could not install minio-client with APT; trying the standalone binary.' >&2
+    fi
+    if has_minio_client; then
+        return
+    fi
+
+    # SHA-256 digests from the official MinIO Client GitHub release.
+    mc_release=RELEASE.2025-08-13T08-35-41Z
+    case $arch in
+        amd64) mc_checksum=01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891 ;;
+        arm64) mc_checksum=14c8c9616cfce4636add161304353244e8de383b2e2752c0e9dad01d4c27c12c ;;
+    esac
+    curl -fsSL -o mcli "https://github.com/minio/mc/releases/download/$mc_release/mc.linux-$arch.$mc_release"
+    if ! printf '%s  mcli\n' "$mc_checksum" | sha256sum -c --status; then
+        echo 'MinIO Client checksum did not match.' >&2
+        exit 1
+    fi
+    install_binary mcli mcli
+    printf 'Installed mcli to %s\n' "$bin"
+}
+
 main() {
     if [ "$(uname -s)" != Linux ]; then
-        echo 'lazymcli release binaries require Linux.' >&2
+        echo 'Run install.sh on Linux, or use install.ps1 in PowerShell on Windows.' >&2
         exit 1
     fi
     case $(uname -m) in
@@ -71,9 +126,8 @@ main() {
 
     bin="$HOME/.local/bin"
     mkdir -p "$bin"
-    staged=$(mktemp "$bin/.lazymcli.XXXXXX")
-    install -m 0755 lazymcli "$staged"
-    mv -fT -- "$staged" "$bin/lazymcli"
+    install_minio_client
+    install_binary lazymcli lazymcli
     printf 'Installed lazymcli v%s to %s\n' "$version" "$bin/lazymcli"
     case :$PATH: in
         *:"$bin":*) ;;
@@ -85,9 +139,6 @@ main() {
             fi
             ;;
     esac
-    if ! command -v mcli >/dev/null 2>&1; then
-        echo 'Install the official mcli binary separately and put it on PATH.'
-    fi
 }
 
 main
