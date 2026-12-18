@@ -30,6 +30,19 @@ func (l Location) Target() string {
 	return l.Alias + "/" + l.Bucket + "/" + l.Prefix
 }
 
+func (l Location) Parent() Location {
+	switch {
+	case l.Prefix != "":
+		prefix := strings.TrimSuffix(l.Prefix, "/")
+		l.Prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
+	case l.Bucket != "":
+		l.Bucket = ""
+	default:
+		l.Alias = ""
+	}
+	return l
+}
+
 type Entry struct {
 	Name, Target string
 	Folder       bool
@@ -74,7 +87,7 @@ func remoteKey(key string) bool {
 
 func readJSON[T any](ctx context.Context, c Client, args ...string) ([]T, error) {
 	var records []T
-	err := scanJSON(ctx, c, 32<<20, func(record T) error {
+	err := scanJSON(ctx, c, 2*time.Minute, 32<<20, func(record T) error {
 		records = append(records, record)
 		return nil
 	}, args...)
@@ -84,9 +97,12 @@ func readJSON[T any](ctx context.Context, c Client, args ...string) ([]T, error)
 	return records, nil
 }
 
-func scanJSON[T any](ctx context.Context, c Client, limit int64, visit func(T) error, args ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+func scanJSON[T any](ctx context.Context, c Client, timeout time.Duration, limit int64, visit func(T) error, args ...string) error {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	cmd := c.command(ctx, append([]string{"--json"}, args...)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
@@ -381,6 +397,41 @@ func (c Client) Download(ctx context.Context, target, directory, name string) er
 			return errors.New("destination already exists")
 		}
 		return errors.New("could not save download; destination must support hard links")
+	}
+	return nil
+}
+
+func (c Client) Upload(ctx context.Context, source string, destination Location) error {
+	name := filepath.Base(source)
+	if !filepath.IsAbs(source) || !LocalName(name) {
+		return errors.New("invalid local filename")
+	}
+	if !ValidAlias(destination.Alias) || !ValidBucket(destination.Bucket) ||
+		destination.Prefix != "" && (!remoteKey(destination.Prefix) ||
+			strings.HasPrefix(destination.Prefix, "/") || !strings.HasSuffix(destination.Prefix, "/")) {
+		return errors.New("choose a valid upload bucket or folder")
+	}
+	info, err := os.Stat(source)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("source must be a readable regular file")
+	}
+
+	// Unlike cp, put rejects local destinations if the alias cannot be resolved.
+	// Some mcli versions report preparation errors in JSON but still exit zero.
+	type putRecord struct{ Status, Target string }
+	uploaded := false
+	err = scanJSON(ctx, c, 0, 32<<20, func(record putRecord) error {
+		if record.Status != "success" {
+			return commandError("put")
+		}
+		uploaded = uploaded || record.Target != ""
+		return nil
+	}, "put", "--", source, destination.Target()+name)
+	if err != nil {
+		return err
+	}
+	if !uploaded {
+		return commandError("put")
 	}
 	return nil
 }

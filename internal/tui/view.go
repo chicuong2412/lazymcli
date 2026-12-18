@@ -50,8 +50,19 @@ func (m *browser) View() tea.View {
 		title = fmt.Sprintf("Choose folder · %d file(s)", len(m.picker.files))
 		breadcrumb = printable(m.picker.dir)
 	}
+	if p := m.upload; p != nil {
+		title = fmt.Sprintf("Select files · %d marked", len(p.files))
+		breadcrumb = printable(p.local.dir)
+		if p.pickingDestination {
+			title = fmt.Sprintf("Upload destination · %d file(s)", len(p.files))
+			breadcrumb = "MinIO connections"
+			if p.destination.Alias != "" {
+				breadcrumb = printable(p.destination.Target())
+			}
+		}
+	}
 	if m.provider != nil {
-		title, breadcrumb = "Add Provider", "S3-compatible endpoint · use read-only credentials"
+		title, breadcrumb = "Add Provider", "S3-compatible endpoint"
 	}
 	if m.choosingTheme && m.compact() {
 		title, breadcrumb = "Choose Theme", "Move to preview · click to apply"
@@ -71,7 +82,10 @@ func (m *browser) View() tea.View {
 		if totals := m.folderSummary(); totals != "" {
 			summary = totals + " · " + summary
 		}
-		lines := append([]string{t.accent.Styled(ansi.Truncate(title+" · READ ONLY", m.width, "…"))}, rows...)
+		if m.upload != nil {
+			summary = keepEnd(breadcrumb, m.width)
+		}
+		lines := append([]string{t.accent.Styled(ansi.Truncate(title, m.width, "…"))}, rows...)
 		lines = append(lines, m.statusLine(m.width, summary), footer)
 		view.SetContent(strings.Join(lines[:min(len(lines), m.height)], "\n"))
 		return view
@@ -95,6 +109,11 @@ func (m *browser) View() tea.View {
 		columns = "  CONFIGURATION"
 	} else if m.picker != nil {
 		columns = "  LOCAL FOLDERS"
+	} else if m.upload != nil {
+		columns = "  LOCAL FILES AND FOLDERS"
+		if m.upload.pickingDestination {
+			columns = "  REMOTE DESTINATIONS"
+		}
 	} else if m.details != nil {
 		columns = "  OBJECT DETAILS"
 	} else if m.loc.Bucket != "" {
@@ -119,7 +138,7 @@ func (m *browser) View() tea.View {
 	)
 
 	screen := make([]string, m.height)
-	screen[0] = center(t.accent.Styled("lazymcli")+"  ·  READ ONLY", m.width)
+	screen[0] = center(t.accent.Styled("lazymcli"), m.width)
 	top := bodyTop - 4
 	for i, line := range card {
 		screen[top+i] = center(line, m.width)
@@ -153,7 +172,13 @@ func (m *browser) listStart(count, selected, offset int) int {
 
 func (m *browser) visibleEntries() ([]mcli.Entry, *int, *int) {
 	if m.picker != nil {
-		return m.picker.folders, &m.picker.selected, &m.picker.offset
+		return m.picker.entries, &m.picker.selected, &m.picker.offset
+	}
+	if p := m.upload; p != nil {
+		if p.pickingDestination {
+			return p.remote, &p.remoteRow, &p.remoteOffset
+		}
+		return p.local.entries, &p.selected, &p.offset
 	}
 	if m.filtered != nil {
 		return m.filtered, &m.selected, &m.offset
@@ -166,7 +191,7 @@ func (m *browser) textPanel() ([]string, *int) {
 }
 
 func (m *browser) folderSummary() string {
-	if m.picker != nil || m.details != nil || m.provider != nil || m.choosingTheme {
+	if m.picker != nil || m.upload != nil || m.details != nil || m.provider != nil || m.choosingTheme {
 		return ""
 	}
 	if m.folderStats != nil {
@@ -203,6 +228,8 @@ func (m *browser) body(width int) ([]string, string) {
 	end := min(start+rows, count)
 	lines := make([]string, 0, rows)
 	t := m.currentTheme()
+	localUpload := m.upload != nil && !m.upload.pickingDestination
+	objects := m.loc.Bucket != "" && m.picker == nil && m.upload == nil
 	for i := start; i < end; i++ {
 		if text != nil {
 			lines = append(lines, t.text.Styled(fill("  "+text[i], width)))
@@ -217,17 +244,17 @@ func (m *browser) body(width int) ([]string, string) {
 			style, marker = t.selected, "▸ "
 		}
 		var checkbox string
-		if m.loc.Bucket != "" && m.picker == nil {
+		if objects || localUpload {
 			checkbox = "    "
 			if !e.Folder {
 				checkbox = "[ ] "
-				if m.marked[e.Target] {
+				if m.marked[e.Target] && objects || localUpload && slices.Contains(m.upload.files, e.Target) {
 					checkbox = "[✓] "
 				}
 			}
 		}
 		name := marker + checkbox + printable(e.Name)
-		if m.loc.Bucket != "" && m.picker == nil && width >= 24 {
+		if objects && width >= 24 {
 			var items, size string
 			if m.pattern == "" {
 				items = " "
@@ -260,6 +287,16 @@ func (m *browser) body(width int) ([]string, string) {
 	}
 	if m.picker != nil {
 		return lines, "Save here: " + printable(m.picker.dir)
+	}
+	if p := m.upload; p != nil {
+		switch {
+		case !p.pickingDestination:
+			return lines, "Space or click the checkbox to mark files"
+		case p.destination.Bucket == "":
+			return lines, "Open an alias and bucket to choose where to upload"
+		default:
+			return lines, "Open a folder or choose Upload Here"
+		}
 	}
 	if m.filter != "" {
 		matches := count
@@ -441,16 +478,29 @@ func (m *browser) shortcuts() []shortcut {
 			actions = append(actions, shortcut{"n Save As", "n"})
 		}
 		return actions
+	case m.upload != nil:
+		p := m.upload
+		back = shortcut{"Esc Back", "esc"}
+		switch {
+		case p.confirming:
+			return []shortcut{{"Enter Upload", "enter"}, back}
+		case !p.pickingDestination:
+			return []shortcut{{"n Next", "n"}, back, {"p Go to Path", "p"}, {"Enter Open/Mark", "enter"}}
+		case p.destination.Bucket != "":
+			return []shortcut{{"s Upload Here", "s"}, back, {"Enter Open", "enter"}, {"r Refresh", "r"}}
+		default:
+			return []shortcut{{"Enter Open", "enter"}, back, {"r Refresh", "r"}}
+		}
 	case m.loc.Bucket != "":
-		return []shortcut{{"d Download", "d"}, {"a All/None", "a"}, back, {"Enter Open", "enter"}, {"/ Search", "/"}, {"r Refresh", "r"}, {"q Quit", "q"}}
+		return []shortcut{{"d Download", "d"}, {"a All/None", "a"}, {"i Upload", "i"}, back, {"Enter Open", "enter"}, {"/ Search", "/"}, {"r Refresh", "r"}, {"q Quit", "q"}}
 	case m.loc.Alias == "":
 		update := shortcut{updateKey + " " + updateLabel, updateKey}
 		if m.filter != "" {
-			return []shortcut{{"a Add Provider", "a"}, update, back, {"r Refresh", "r"}, {"q Quit", "q"}}
+			return []shortcut{{"a Add Provider", "a"}, update, {"i Upload", "i"}, back, {"r Refresh", "r"}, {"q Quit", "q"}}
 		}
-		return []shortcut{{"a Add Provider", "a"}, update, {"r Refresh", "r"}, {"q Quit", "q"}}
+		return []shortcut{{"a Add Provider", "a"}, update, {"i Upload", "i"}, {"r Refresh", "r"}, {"q Quit", "q"}}
 	default:
-		return []shortcut{back, {"r Refresh", "r"}, {"q Quit", "q"}}
+		return []shortcut{{"i Upload", "i"}, back, {"r Refresh", "r"}, {"q Quit", "q"}}
 	}
 }
 
@@ -460,6 +510,9 @@ func (m *browser) footer() (string, []shortcut, int) {
 	actions := m.shortcuts()
 	if m.cancel == nil && m.help == nil && !m.choosingTheme {
 		index := min(2, len(actions))
+		if len(actions) > 2 && actions[2].key == "i" {
+			index = 3
+		}
 		actions = slices.Insert(actions, index, shortcut{"? Help", "help"})
 		if m.prompt == "" && m.provider == nil {
 			actions = slices.Insert(actions, index, shortcut{"t Theme", "t"})
@@ -473,8 +526,17 @@ func (m *browser) footer() (string, []shortcut, int) {
 	var labels []string
 	width := 0
 	for i, action := range actions {
-		if action.key == updateKey && m.compact() {
-			action.label = updateKey + " Check"
+		if m.compact() {
+			switch action.key {
+			case updateKey:
+				action.label = updateKey + " Check"
+			case "d":
+				action.label = "d Get"
+			case "a":
+				if m.loc.Bucket != "" {
+					action.label = "a All"
+				}
+			}
 			actions[i] = action
 		}
 		extra := ansi.StringWidth(action.label)
@@ -536,7 +598,7 @@ func (m *browser) click(mouse tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	if m.cancel != nil || m.prompt != "" || m.help != nil || m.details != nil {
+	if m.cancel != nil || m.prompt != "" || m.help != nil || m.details != nil || m.upload != nil && m.upload.confirming {
 		return nil
 	}
 	width, x, y := m.listPosition()
@@ -557,7 +619,7 @@ func (m *browser) click(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	*selected, *offset = i, start
-	if m.picker == nil && m.loc.Bucket != "" && !entries[i].Folder {
+	if !entries[i].Folder {
 		if mouse.X >= x+2 && mouse.X < x+5 {
 			return m.key("space", "")
 		}

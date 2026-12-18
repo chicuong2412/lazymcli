@@ -28,6 +28,7 @@ type browser struct {
 	pendingG         bool
 	marked           map[string]bool
 	picker           *folderPicker
+	upload           *uploadPicker
 	provider         *providerForm
 	theme            int
 	choosingTheme    bool
@@ -61,15 +62,17 @@ type browser struct {
 }
 
 type result struct {
-	entries       []mcli.Entry
-	objectsListed bool
-	details       []string
-	folder        *folderListing
-	saved         []string
-	providerSaved bool
-	clipboard     string
-	status        string
-	err           error
+	entries            []mcli.Entry
+	objectsListed      bool
+	details            []string
+	folder             *folderListing
+	uploadDestinations []mcli.Entry
+	uploaded           []string
+	saved              []string
+	providerSaved      bool
+	clipboard          string
+	status             string
+	err                error
 }
 
 type folderStatsResult struct {
@@ -125,6 +128,10 @@ func (m *browser) run(status string, work func(context.Context) result) tea.Cmd 
 }
 
 func (m *browser) reload() tea.Cmd {
+	return m.reloadWithStatus("")
+}
+
+func (m *browser) reloadWithStatus(status string) tea.Cmd {
 	if m.cancelFolderStats != nil {
 		m.cancelFolderStats()
 		m.cancelFolderStats = nil
@@ -143,7 +150,7 @@ func (m *browser) reload() tea.Cmd {
 			return result{entries: entries, err: err}
 		}
 		entries, err := c.List(ctx, loc, pattern)
-		return result{entries: entries, objectsListed: loc.Bucket != "" && pattern == "", err: err}
+		return result{entries: entries, objectsListed: loc.Bucket != "" && pattern == "", status: status, err: err}
 	})
 }
 
@@ -158,17 +165,11 @@ func (m *browser) loadFolderStats() tea.Cmd {
 }
 
 func (m *browser) back() tea.Cmd {
-	switch {
-	case m.pattern != "":
+	if m.pattern != "" {
 		m.pattern = ""
-	case m.loc.Prefix != "":
-		prefix := strings.TrimSuffix(m.loc.Prefix, "/")
-		m.loc.Prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
-	case m.loc.Bucket != "":
-		m.loc.Bucket = ""
-	case m.loc.Alias != "":
-		m.loc.Alias = ""
-	default:
+	} else if parent := m.loc.Parent(); parent != m.loc {
+		m.loc = parent
+	} else {
 		return nil
 	}
 	m.filter = ""
@@ -248,6 +249,9 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.status = msg.err.Error()
+			if msg.status != "" {
+				m.status = msg.status + " · " + m.status
+			}
 			m.start = mcli.Location{}
 			return m, nil
 		}
@@ -263,7 +267,23 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.applyFilter(m.filter)
 		}
 		if msg.folder != nil {
-			m.picker.folderListing, m.picker.selected, m.picker.offset = *msg.folder, 0, 0
+			if m.upload != nil {
+				m.upload.local, m.upload.selected, m.upload.offset = *msg.folder, 0, 0
+			} else {
+				m.picker.folderListing, m.picker.selected, m.picker.offset = *msg.folder, 0, 0
+			}
+		}
+		if msg.uploadDestinations != nil {
+			m.upload.remote = append(m.upload.remote, msg.uploadDestinations...)
+		}
+		if msg.uploaded != nil {
+			p := m.upload
+			p.uploadedAny = p.uploadedAny || len(msg.uploaded) != 0
+			p.files = slices.DeleteFunc(p.files, func(file string) bool { return slices.Contains(msg.uploaded, file) })
+			if len(p.files) == 0 {
+				m.upload, m.loc, m.pattern, m.filter = nil, p.destination, "", ""
+				return m, m.reloadWithStatus(msg.status)
+			}
 		}
 		for _, target := range msg.saved {
 			delete(m.marked, target)
@@ -401,6 +421,9 @@ func (m *browser) key(k, text string) tea.Cmd {
 	if m.picker != nil {
 		return m.folderKey(k)
 	}
+	if m.upload != nil {
+		return m.uploadKey(k)
+	}
 	if m.details != nil {
 		switch k {
 		case "esc", "backspace", "enter", "left", "h":
@@ -437,6 +460,8 @@ func (m *browser) key(k, text string) tea.Cmd {
 		return m.copyObjectPath()
 	case "d":
 		return m.pickFolder()
+	case "i":
+		return m.pickUpload()
 	case "space":
 		if len(entries) != 0 && !entries[m.selected].Folder {
 			target := entries[m.selected].Target
@@ -568,7 +593,13 @@ func (m *browser) promptKey(key, text string) tea.Cmd {
 			return m.reload()
 		}
 		if prompt == "folder" {
-			dir, err := mcli.ResolveLocalPath(m.picker.dir, input)
+			var base string
+			if m.upload != nil {
+				base = m.upload.local.dir
+			} else {
+				base = m.picker.dir
+			}
+			dir, err := mcli.ResolveLocalPath(base, input)
 			if err != nil {
 				m.status = err.Error()
 				return nil

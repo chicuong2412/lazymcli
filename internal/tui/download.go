@@ -14,7 +14,7 @@ import (
 
 type folderListing struct {
 	dir     string
-	folders []mcli.Entry
+	entries []mcli.Entry
 }
 
 type folderPicker struct {
@@ -42,27 +42,31 @@ func (m *browser) pickFolder() tea.Cmd {
 }
 
 func (m *browser) loadFolder(dir string) tea.Cmd {
-	return m.run("Reading local folders…", func(ctx context.Context) result {
+	includeFiles := m.upload != nil
+	return m.run("Reading local directory…", func(ctx context.Context) result {
 		contents, err := os.ReadDir(dir)
 		if err != nil {
 			return result{err: fmt.Errorf("could not open folder: %s", printable(dir))}
 		}
 		listing := &folderListing{dir: dir}
 		if parent := filepath.Dir(dir); parent != dir {
-			listing.folders = append(listing.folders, mcli.Entry{Name: "../", Target: parent, Folder: true})
+			listing.entries = append(listing.entries, mcli.Entry{Name: "../", Target: parent, Folder: true})
 		}
 		for _, item := range contents {
 			if ctx.Err() != nil {
 				return result{err: ctx.Err()}
 			}
 			target := filepath.Join(dir, item.Name())
-			isDir := item.IsDir()
+			isDir, isFile := item.IsDir(), item.Type().IsRegular()
 			if item.Type()&os.ModeSymlink != 0 {
 				info, err := os.Stat(target)
 				isDir = err == nil && info.IsDir()
+				isFile = err == nil && info.Mode().IsRegular()
 			}
 			if isDir {
-				listing.folders = append(listing.folders, mcli.Entry{Name: item.Name() + "/", Target: target, Folder: true})
+				listing.entries = append(listing.entries, mcli.Entry{Name: item.Name() + "/", Target: target, Folder: true})
+			} else if includeFiles && isFile {
+				listing.entries = append(listing.entries, mcli.Entry{Name: item.Name(), Target: target})
 			}
 		}
 		return result{folder: listing}
@@ -79,8 +83,8 @@ func (m *browser) folderKey(key string) tea.Cmd {
 			return m.loadFolder(parent)
 		}
 	case "enter", "right", "l":
-		if len(p.folders) != 0 {
-			return m.loadFolder(p.folders[p.selected].Target)
+		if len(p.entries) != 0 {
+			return m.loadFolder(p.entries[p.selected].Target)
 		}
 	case "s":
 		return m.savePicked(p.dir, "")

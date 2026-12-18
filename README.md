@@ -1,6 +1,6 @@
 # lazymcli
 
-Read-only MinIO terminal browser. Go and Bubble Tea handle the UI; the official `mcli` binary handles S3 and credentials.
+MinIO terminal browser with file uploads and downloads. Go and Bubble Tea handle the UI; the official `mcli` binary handles S3 and credentials.
 
 ## Install on Linux
 
@@ -23,7 +23,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\lazymcli-inst
 
 The installer checks the release archive and installs `lazymcli.exe` and, if needed, `mcli.exe` to `%LOCALAPPDATA%\lazymcli\bin`. It adds that folder to your user PATH without administrator rights. Open a new terminal and run `lazymcli`. On ARM64, the bundled download of MinIO Client requires Windows 11 for x64 emulation.
 
-Both installers are published with the [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest). Use a dedicated read-only service account for each alias.
+Both installers are published with the [GitHub release](https://github.com/chicuong2412/lazymcli/releases/latest).
 
 ## Updates
 
@@ -76,12 +76,13 @@ go build .
 | `a` (Aliases screen) | Add an S3-compatible provider |
 | `a` | Toggle marks for objects in the current list or filter |
 | `d` | Open local folder picker for marked files, or highlighted file if none are marked |
+| `i` | Select local files and choose where to upload them |
 | `r` | Refresh |
 | `q` | Quit |
 
 On the Aliases screen, press `a` or click **Add Provider**. Enter an unused alias name, the endpoint URL (for example, `https://minio.example.com`), an access key, and a secret key. Use `Tab` or click to move between fields, then choose **Save Provider**. Both keys are masked and passed to `mcli` through stdin. The alias is saved to `mcli`'s config using S3v4; opening it checks connectivity and permissions.
 
-The browser honors `MC_CONFIG_DIR` and existing `MC_HOST_*` aliases. It delegates credential storage to `mcli` and keeps object operations read-only. There is no telemetry. The service account's policy is the server-side security boundary: grant only permitted bucket listing and object reads. `s3:ListAllMyBuckets` is only needed when browsing the alias's bucket list.
+The browser honors `MC_CONFIG_DIR` and existing `MC_HOST_*` aliases. It delegates credential storage to `mcli`. There is no telemetry. Use a read-only service account for browsing and downloading. For uploads, grant `s3:PutObject` on the intended destination. `s3:ListAllMyBuckets` is only needed when browsing the alias's bucket list.
 
 Vim scrolling works in browser lists, object metadata, and the folder picker. In text fields, `Ctrl+U` clears input.
 
@@ -92,6 +93,8 @@ Press `t` or click **Theme** to open the theme picker over the browser. Use `↑
 `y` also works from object metadata. It uses `wl-copy` when available in a local Wayland session, otherwise the terminal's OSC 52 clipboard support.
 
 The folder picker starts in the launch directory. Use `l` or `Enter` to open folders, `h` or `Backspace` to go up, or `p` to type a path. Press `s` to save into the current folder. For one file, `n` opens Save As to change its filename or path.
+
+Press `i` or click **Upload** to open the local file picker. Mark files with `Space` or click their checkboxes; marks survive moving between local folders. Press `n` (**Next**) and browse to the destination bucket or folder. Press `s` (**Upload Here**), then `Enter` to confirm. Files keep their local names and may replace objects with the same names in that destination. Failed files stay selected for retry.
 
 In mouse-capable terminals, scroll with the wheel, click a folder to open it, and click a file's checkbox to mark it. Click a filename to highlight it. The underlined footer actions are clickable, including **All/None**, **Download**, and **Save Here**.
 

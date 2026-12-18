@@ -3,13 +3,78 @@ package mcli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestMCLIUpload(t *testing.T) {
+	binary, err := exec.LookPath("mcli")
+	if err != nil {
+		t.Skip("official mcli binary not installed")
+	}
+	const content = "upload test contents"
+	const objectPath = "/uploads/reports/my report.txt"
+	received := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, location := r.URL.Query()["location"]
+		switch {
+		case r.Method == http.MethodGet && location:
+			fmt.Fprint(w, `<LocationConstraint>us-east-1</LocationConstraint>`)
+		case r.Method == http.MethodPut && r.URL.Path == objectPath:
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read upload: %v", err)
+			}
+			select {
+			case received <- string(body):
+			default:
+			}
+			w.Header().Set("ETag", `"test"`)
+		default:
+			t.Errorf("unexpected S3 request: %s %s", r.Method, r.URL)
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+
+	workdir := t.TempDir()
+	configDir := t.TempDir()
+	c := NewClient(binary, workdir, []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + configDir, "MC_CONFIG_DIR=" + configDir,
+		"MC_UPDATE=off", "MINIO_UPDATE=off",
+		"MC_HOST_uploadtest=" + strings.Replace(server.URL, "://", "://test-access:test-secret@", 1),
+	})
+	source := filepath.Join(t.TempDir(), "my report.txt")
+	if err := os.WriteFile(source, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	destination := Location{Alias: "uploadtest", Bucket: "uploads", Prefix: "reports/"}
+	if err := c.Upload(t.Context(), source, destination); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case body := <-received:
+		if !strings.Contains(body, content) {
+			t.Fatalf("object body = %q", body)
+		}
+	default:
+		t.Fatal("upload succeeded without sending the object")
+	}
+
+	destination.Alias = "missingalias"
+	if err := c.Upload(t.Context(), source, destination); err == nil {
+		t.Fatal("upload succeeded with an unknown alias")
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "missingalias")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected local destination: %v", err)
+	}
+}
 
 func TestMCLIReadOnly(t *testing.T) {
 	binary, err := exec.LookPath("mcli")
