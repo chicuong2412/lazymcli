@@ -13,7 +13,7 @@ func (m *browser) openHelp() {
 		if action.key == "save-provider" {
 			continue // Mouse action; Enter also saves from the last field.
 		}
-		if action.key == "enter" && m.prompt == "" {
+		if action.key == "enter" && m.prompt == "" && !(m.upload != nil && m.upload.confirming) {
 			continue // The browsing binding below includes Enter.
 		}
 		key, label, _ := strings.Cut(action.label, " ")
@@ -33,6 +33,13 @@ func (m *browser) openHelp() {
 			bindings = append(bindings, shortcut{"Copy object path", "y"})
 		case m.picker != nil:
 			bindings = append(bindings, shortcut{"Open folder", "l / Enter"}, shortcut{"Parent folder", "h / ←"})
+		case m.upload != nil:
+			if !m.upload.confirming {
+				bindings = append(bindings, shortcut{"Open selection", "l / Enter"}, shortcut{"Parent folder", "h / ←"})
+				if !m.upload.pickingDestination {
+					bindings = append(bindings, shortcut{"Mark local file", "Space"})
+				}
+			}
 		default:
 			bindings = append(bindings, shortcut{"Filter current list", "f"}, shortcut{"Open selection", "l / → / Enter"})
 			if m.loc.Alias != "" {

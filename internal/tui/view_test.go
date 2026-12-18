@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +14,56 @@ import (
 	"lazymcli/internal/config"
 	"lazymcli/internal/mcli"
 )
+
+func TestUploadPickerKeepsMarksAcrossFoldersAndConfirmsDestination(t *testing.T) {
+	dir := t.TempDir()
+	subdir := filepath.Join(dir, "local")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(dir, "a.txt")
+	second := filepath.Join(subdir, "b.txt")
+	for _, file := range []string{first, second} {
+		if err := os.WriteFile(file, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loc := mcli.Location{Alias: "demo", Bucket: "uploads"}
+	m := browser{ctx: t.Context(), width: 80, height: 24, downloadDir: dir, loc: loc}
+	m.Update(m.key("i", "")())
+	m.key("down", "")
+	m.key("space", "")
+	m.key("down", "")
+	m.Update(m.key("enter", "")())
+	m.key("down", "")
+	m.key("space", "")
+	if len(m.upload.files) != 2 {
+		t.Fatalf("selected files = %v", m.upload.files)
+	}
+
+	m.key("n", "")
+	m.Update(result{uploadDestinations: []mcli.Entry{{Name: "reports/", Target: loc.Target() + "reports/", Folder: true}}})
+	m.key("down", "")
+	m.key("enter", "")
+	m.Update(result{})
+	if m.upload.destination.Prefix != "reports/" || m.upload.destination.Bucket != loc.Bucket {
+		t.Fatalf("wrong destination: %+v", m.upload.destination)
+	}
+	if cmd := m.key("s", ""); cmd != nil || !m.upload.confirming {
+		t.Fatal("Upload Here should ask for confirmation before sending")
+	}
+	_, x, y := m.listPosition()
+	if cmd := m.click(tea.Mouse{Button: tea.MouseLeft, X: x, Y: y}); cmd != nil {
+		t.Fatal("clicking a row must not confirm the upload")
+	}
+	if cmd := m.key("enter", ""); cmd == nil {
+		t.Fatal("confirming should start the upload")
+	}
+	m.Update(result{uploaded: []string{first}, status: "1 uploaded, 1 failed"})
+	if len(m.upload.files) != 1 || m.upload.files[0] != second {
+		t.Fatalf("retry selection = %v", m.upload.files)
+	}
+}
 
 func TestFolderStatsView(t *testing.T) {
 	m := browser{
@@ -66,7 +117,7 @@ func TestBrowserViewFitsTerminal(t *testing.T) {
 			case "picker":
 				m.picker = &folderPicker{folderListing: folderListing{
 					dir:     "/" + strings.Repeat("資料/", 40) + "reports",
-					folders: []mcli.Entry{{Name: "../", Folder: true}},
+					entries: []mcli.Entry{{Name: "../", Folder: true}},
 				}, files: m.entries}
 			case "metadata":
 				m.details = []string{"Object: 報告書📊", "Size: 10 B"}
@@ -174,7 +225,7 @@ func TestVimNavigation(t *testing.T) {
 			position, offset := &m.selected, &m.offset
 			switch mode {
 			case "picker":
-				m.picker = &folderPicker{folderListing: folderListing{folders: make([]mcli.Entry, count)}}
+				m.picker = &folderPicker{folderListing: folderListing{entries: make([]mcli.Entry, count)}}
 				position, offset = &m.picker.selected, &m.picker.offset
 			case "metadata":
 				m.details = make([]string, count)

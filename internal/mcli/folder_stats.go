@@ -3,6 +3,7 @@ package mcli
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 type FolderTotals struct {
@@ -19,7 +20,7 @@ func (c Client) FolderStats(ctx context.Context, loc Location) (*FolderStats, er
 	seen := make(map[string]bool)
 	// One flat listing supplies totals for the current prefix and each direct
 	// child folder. Deduplicate implied folders and explicit folder markers.
-	err := scanJSON(ctx, c, 0, func(record listRecord) error {
+	err := scanJSON(ctx, c, 2*time.Minute, 0, func(record listRecord) error {
 		if record.Status != "success" {
 			return commandError("ls")
 		}
