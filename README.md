@@ -96,6 +96,8 @@ The folder picker starts in the launch directory. Use `l` or `Enter` to open fol
 
 Press `i` or click **Upload** to open the local file picker. Mark files with `Space` or click their checkboxes; marks survive moving between local folders. Press `n` (**Next**) and browse to the destination bucket or folder. Press `s` (**Upload Here**), then `Enter` to confirm. Files keep their local names and may replace objects with the same names in that destination. Failed files stay selected for retry.
 
+Inside a bucket, press `m` (**New Folder**), enter a path relative to the current folder (such as `reports/2026`), and press `Enter`. Empty folders are stored as zero-byte S3 objects with keys ending in `/`.
+
 In mouse-capable terminals, scroll with the wheel, click a folder to open it, and click a file's checkbox to mark it. Click a filename to highlight it. The underlined footer actions are clickable, including **All/None**, **Download**, and **Save Here**.
 
 The destination folder must already exist and support hard links. Files in a batch keep their original names and save independently. Existing files are never overwritten; failures leave affected files marked for retry.

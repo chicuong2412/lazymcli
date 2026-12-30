@@ -76,6 +76,58 @@ func TestMCLIUpload(t *testing.T) {
 	}
 }
 
+func TestMCLICreateFolder(t *testing.T) {
+	binary, err := exec.LookPath("mcli")
+	if err != nil {
+		t.Skip("official mcli binary not installed")
+	}
+	request := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Has("location") {
+			fmt.Fprint(w, `<LocationConstraint>us-east-1</LocationConstraint>`)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		empty := len(body) == 0 || r.Header.Get("X-Amz-Decoded-Content-Length") == "0"
+		if r.Method != http.MethodPut || r.URL.Path != "/uploads/current/reports/2026/" ||
+			r.Header.Get("If-None-Match") != "*" || !empty || err != nil {
+			t.Errorf("unexpected folder request: %s %s, If-None-Match=%q, body length=%d, read error=%v", r.Method, r.URL, r.Header.Get("If-None-Match"), len(body), err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case request <- struct{}{}:
+			w.Header().Set("ETag", `"test"`)
+		default:
+			w.WriteHeader(http.StatusPreconditionFailed)
+		}
+	}))
+	defer server.Close()
+
+	configDir := t.TempDir()
+	c := NewClient(binary, t.TempDir(), []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + configDir, "MC_CONFIG_DIR=" + configDir,
+		"MC_UPDATE=off", "MINIO_UPDATE=off",
+		"MC_HOST_foldertest=" + strings.Replace(server.URL, "://", "://test-access:test-secret@", 1),
+	})
+	destination := Location{Alias: "foldertest", Bucket: "uploads", Prefix: "current/"}
+	for _, invalid := range []string{"", "/reports", "../reports", "reports//2026"} {
+		if err := c.CreateFolder(t.Context(), destination, invalid); err == nil {
+			t.Errorf("accepted invalid folder %q", invalid)
+		}
+	}
+	if err := c.CreateFolder(t.Context(), destination, "reports/2026/"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateFolder(t.Context(), destination, "reports/2026"); err == nil {
+		t.Fatal("creation succeeded over an existing folder marker")
+	}
+	destination.Alias = "missingalias"
+	if err := c.CreateFolder(t.Context(), destination, "reports"); err == nil {
+		t.Fatal("creation succeeded with an unknown alias")
+	}
+}
+
 func TestMCLIReadOnly(t *testing.T) {
 	binary, err := exec.LookPath("mcli")
 	if err != nil {

@@ -417,7 +417,7 @@ func (m *browser) statusLine(width int, summary string) string {
 		return t.muted.Styled(fill(summary, width))
 	}
 	switch m.prompt {
-	case "search", "filter", "folder", "download":
+	case "search", "filter", "folder", "download", "mkdir":
 		label := "Find: "
 		switch m.prompt {
 		case "filter":
@@ -426,6 +426,8 @@ func (m *browser) statusLine(width int, summary string) string {
 			label = "Go to: "
 		case "download":
 			label = "Save as: "
+		case "mkdir":
+			label = "New folder: "
 		}
 		return t.title.Styled(fill(label+keepEnd(m.input+"▏", max(0, width-len(label))), width))
 	}
@@ -466,6 +468,8 @@ func (m *browser) shortcuts() []shortcut {
 		return []shortcut{{"Enter Save", "enter"}, {"Esc Cancel", "esc"}, {"Ctrl+U Clear", "ctrl+u"}}
 	case m.prompt == "folder":
 		return []shortcut{{"Enter Open Folder", "enter"}, {"Esc Cancel", "esc"}, {"Ctrl+U Clear", "ctrl+u"}}
+	case m.prompt == "mkdir":
+		return []shortcut{{"Enter Create", "enter"}, {"Esc Cancel", "esc"}, {"Ctrl+U Clear", "ctrl+u"}}
 	case m.cancel != nil:
 		return []shortcut{{"Esc Cancel", "esc"}, {"q Quit", "q"}}
 	case m.provider != nil:
@@ -492,7 +496,7 @@ func (m *browser) shortcuts() []shortcut {
 			return []shortcut{{"Enter Open", "enter"}, back, {"r Refresh", "r"}}
 		}
 	case m.loc.Bucket != "":
-		return []shortcut{{"d Download", "d"}, {"a All/None", "a"}, {"i Upload", "i"}, back, {"Enter Open", "enter"}, {"/ Search", "/"}, {"r Refresh", "r"}, {"q Quit", "q"}}
+		return []shortcut{{"d Download", "d"}, {"a All/None", "a"}, {"i Upload", "i"}, {"m New Folder", "m"}, back, {"Enter Open", "enter"}, {"/ Search", "/"}, {"r Refresh", "r"}, {"q Quit", "q"}}
 	case m.loc.Alias == "":
 		update := shortcut{updateKey + " " + updateLabel, updateKey}
 		if m.filter != "" {

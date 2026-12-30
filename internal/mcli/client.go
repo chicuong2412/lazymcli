@@ -296,6 +296,40 @@ func (c Client) List(ctx context.Context, l Location, pattern string) ([]Entry, 
 	return entries, nil
 }
 
+func (c Client) CreateFolder(ctx context.Context, l Location, folder string) error {
+	if !ValidAlias(l.Alias) || !ValidBucket(l.Bucket) || l.Prefix != "" && !strings.HasSuffix(l.Prefix, "/") {
+		return errors.New("open a bucket before creating a folder")
+	}
+	folder = strings.TrimSuffix(folder, "/")
+	key := l.Prefix + folder + "/"
+	if !remoteKey(folder) || strings.HasPrefix(key, "/") || strings.Contains(key, "//") ||
+		!remoteKey(key) || len(key) > 1024 || !utf8.ValidString(key) ||
+		strings.ContainsFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return errors.New("enter a relative folder path, such as reports/2026")
+	}
+
+	// Block mcli mb from falling back to a local mkdir if the alias is missing.
+	dir, err := os.MkdirTemp(c.workdir, "mkdir-*")
+	if err != nil {
+		return errors.New("could not prepare folder creation")
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, l.Alias), nil, 0600); err != nil {
+		return errors.New("could not prepare folder creation")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := c.command(ctx, "--custom-header=If-None-Match:*", "mb", "--", l.Alias+"/"+l.Bucket+"/"+key)
+	cmd.Dir = dir
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("could not create folder; check if it already exists or if the bucket allows writes")
+	}
+	return nil
+}
+
 type ObjectStat struct {
 	Status, Type, ETag, VersionID string
 	Size                          int64
