@@ -70,6 +70,7 @@ type result struct {
 	uploaded           []string
 	saved              []string
 	providerSaved      bool
+	folderCreated      bool
 	clipboard          string
 	status             string
 	err                error
@@ -261,6 +262,10 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.entries, m.filter = nil, ""
 				m.applyFilter("")
 			}
+		}
+		if msg.folderCreated {
+			m.pattern, m.filter = "", ""
+			return m, m.reloadWithStatus(msg.status)
 		}
 		m.entries = append(m.entries, msg.entries...)
 		if m.filter != "" && msg.entries != nil {
@@ -462,6 +467,10 @@ func (m *browser) key(k, text string) tea.Cmd {
 		return m.pickFolder()
 	case "i":
 		return m.pickUpload()
+	case "m":
+		if m.loc.Bucket != "" {
+			m.prompt, m.input, m.status = "mkdir", "", ""
+		}
 	case "space":
 		if len(entries) != 0 && !entries[m.selected].Folder {
 			target := entries[m.selected].Target
@@ -605,6 +614,15 @@ func (m *browser) promptKey(key, text string) tea.Cmd {
 				return nil
 			}
 			return m.loadFolder(dir)
+		}
+		if prompt == "mkdir" {
+			c, loc := m.client, m.loc
+			return m.run("Creating folder…", func(ctx context.Context) result {
+				if err := c.CreateFolder(ctx, loc, input); err != nil {
+					return result{err: err}
+				}
+				return result{folderCreated: true, status: "Folder created: " + input}
+			})
 		}
 		p := m.picker
 		destination, err := mcli.DownloadPath(p.dir, input, path.Base(p.files[0].Name))
